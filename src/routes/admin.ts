@@ -588,8 +588,8 @@ adminRouter.post("/stages/batch", async (c) => {
         msg = "Seluruh tab Aduan (Bagan) berhasil DIKUNCI";
         break;
       case "reset_default":
-        updateSet = { showKualifikasi: true, showEliminasi: false, showAduan: false };
-        msg = "Tahapan turnamen berhasil direset ke Default (Kualifikasi ON, Eliminasi OFF, Aduan OFF)";
+        updateSet = { showKualifikasi: false, showEliminasi: false, showAduan: false };
+        msg = "Tahapan turnamen berhasil direset ke Default (Semua Tab Dikunci / Menampilkan Daftar Peserta)";
         break;
     }
 

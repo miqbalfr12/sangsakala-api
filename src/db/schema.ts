@@ -56,7 +56,7 @@ export const eventCategories = pgTable("event_categories", {
   quotaAduan: integer("quota_aduan").default(16),
 
   // Kontrol Visibilitas Tab / Stage Lock (Live Score Viewer)
-  showKualifikasi: boolean("show_kualifikasi").notNull().default(true),
+  showKualifikasi: boolean("show_kualifikasi").notNull().default(false),
   showEliminasi: boolean("show_eliminasi").notNull().default(false),
   showAduan: boolean("show_aduan").notNull().default(false),
 
