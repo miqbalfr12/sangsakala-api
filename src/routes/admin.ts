@@ -20,8 +20,12 @@ import { verifyPanitiaAccess } from "../lib/auth-helper";
 import { eq, and, desc, asc, sql, ilike, or } from "drizzle-orm";
 import Papa from "papaparse";
 import bcrypt from "bcryptjs";
+import { requireAuth } from "../middleware/jwt";
 
 export const adminRouter = new Hono();
+
+// Wajib Autentikasi untuk seluruh endpoint admin
+adminRouter.use("*", requireAuth);
 
 const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 const EVENT_SLUG = "indonesia-horsebow-competition-2026";
