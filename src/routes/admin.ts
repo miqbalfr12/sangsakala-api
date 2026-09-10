@@ -1391,3 +1391,75 @@ adminRouter.post("/stages/batch", async (c) => {
     return c.json({ success: false, message: error.message }, 500);
   }
 });
+
+// ==========================================
+// 10. GET /admin/maintenance (and also accessible as /public/maintenance)
+// ==========================================
+adminRouter.get("/maintenance", async (c) => {
+  try {
+    const event = await db.query.events.findFirst({
+      where: eq(events.slug, EVENT_SLUG),
+    });
+
+    const config = (event?.config as any) || {};
+    const maintenance = config.maintenance || {
+      enabled: false,
+      message: "Kami sedang melakukan optimalisasi sistem dan persiapan data untuk Indonesia Horsebow Competition 2026 agar performa maksimal.",
+      estimatedEndTime: "03:00 WIB",
+      bypassKey: "ihc2026-vip",
+    };
+
+    return c.json({ success: true, maintenance });
+  } catch (error: any) {
+    console.error("❌ [Get Maintenance Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 11. PATCH /admin/maintenance
+// ==========================================
+adminRouter.patch("/maintenance", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { enabled, message, estimatedEndTime, bypassKey } = body;
+
+    const event = await db.query.events.findFirst({
+      where: eq(events.slug, EVENT_SLUG),
+    });
+
+    if (!event) {
+      return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 404);
+    }
+
+    const currentConfig = (event.config as any) || {};
+    const currentMaint = currentConfig.maintenance || {};
+
+    const updatedMaintenance = {
+      enabled: typeof enabled === "boolean" ? enabled : (currentMaint.enabled ?? false),
+      message: typeof message === "string" ? message : (currentMaint.message || "Kami sedang melakukan optimalisasi sistem dan persiapan data untuk Indonesia Horsebow Competition 2026 agar performa maksimal."),
+      estimatedEndTime: typeof estimatedEndTime === "string" ? estimatedEndTime : (currentMaint.estimatedEndTime || "03:00 WIB"),
+      bypassKey: typeof bypassKey === "string" ? bypassKey : (currentMaint.bypassKey || "ihc2026-vip"),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const newConfig = {
+      ...currentConfig,
+      maintenance: updatedMaintenance,
+    };
+
+    await db.update(events).set({ config: newConfig }).where(eq(events.id, event.id));
+
+    // Beritahu socket server
+    notifySocketLiveScore("ALL");
+
+    return c.json({
+      success: true,
+      message: `Mode Maintenance berhasil ${updatedMaintenance.enabled ? "DIAKTIFKAN 🔒" : "DINONAKTIFKAN 🔓"}`,
+      maintenance: updatedMaintenance,
+    });
+  } catch (error: any) {
+    console.error("❌ [Update Maintenance Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});

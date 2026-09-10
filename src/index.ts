@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
+import { db } from "./db";
+import { events } from "./db/schema";
+import { eq } from "drizzle-orm";
 import { authRouter } from "./routes/auth";
 import { queueRouter } from "./routes/queue";
 import { scoresRouter } from "./routes/scores";
@@ -42,6 +45,35 @@ app.get("/", (c) => {
     version: "1.0.0",
     time: new Date().toISOString(),
   });
+});
+
+// Public Maintenance Status Check
+app.get("/public/maintenance", async (c) => {
+  try {
+    const event = await db.query.events.findFirst({
+      where: eq(events.slug, "indonesia-horsebow-competition-2026"),
+    });
+
+    const config = (event?.config as any) || {};
+    const maintenance = config.maintenance || {
+      enabled: false,
+      message: "Kami sedang melakukan optimalisasi sistem dan persiapan data untuk Indonesia Horsebow Competition 2026 agar performa maksimal.",
+      estimatedEndTime: "03:00 WIB",
+      bypassKey: "ihc2026-vip",
+    };
+
+    return c.json({ success: true, maintenance });
+  } catch (err: any) {
+    return c.json({
+      success: true,
+      maintenance: {
+        enabled: false,
+        message: "Kami sedang melakukan optimalisasi sistem dan persiapan data untuk Indonesia Horsebow Competition 2026 agar performa maksimal.",
+        estimatedEndTime: "03:00 WIB",
+        bypassKey: "ihc2026-vip",
+      },
+    });
+  }
 });
 
 // Mount Routes
