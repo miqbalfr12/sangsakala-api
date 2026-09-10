@@ -94,11 +94,13 @@ paymentsRouter.get("/pending", async (c) => {
           ? pendingOrdersMap
           : belumBayarMap;
 
+      const orderKoord = part.koordinatorName || (part.registrationType === "Individu" ? part.name : "-");
+
       if (!targetMap[oid]) {
         targetMap[oid] = {
           orderId: oid,
           tipe: part.registrationType || (slotsPeserta > 1 ? "Kolektif" : "Individu"),
-          koordinator: part.koordinatorName || part.kontingen || part.name || "Anonim",
+          koordinator: orderKoord,
           buktiUrl: bukti,
           total: 0,
           statusTagihan: status,
@@ -111,7 +113,7 @@ paymentsRouter.get("/pending", async (c) => {
         };
       }
 
-      if (part.koordinatorName && (!targetMap[oid].koordinator || targetMap[oid].koordinator === "Anonim")) {
+      if (part.koordinatorName && (!targetMap[oid].koordinator || targetMap[oid].koordinator === "-" || targetMap[oid].koordinator === "Anonim")) {
         targetMap[oid].koordinator = part.koordinatorName;
       }
       if (part.isFreeBypass) {
@@ -236,7 +238,7 @@ paymentsRouter.post("/validate", async (c) => {
           "Order ID": part.orderId,
           "No kontak": part.whatsapp || "",
           "WhatsApp": part.whatsapp || "",
-          "Koordinator": part.koordinatorName || part.kontingen || part.name,
+          "Koordinator": part.koordinatorName || (part.registrationType === "Individu" ? part.name : "-"),
           "Gelombang": pc.gelombangKual || 1,
           "Bantalan": pc.bantalanKual || 1,
           "Target": pc.targetKual || "A",

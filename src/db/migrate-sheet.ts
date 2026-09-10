@@ -5,10 +5,13 @@ import {
   participants,
   participantCategories,
   panitiaUsers,
+  scoreQueue,
+  scoreRecords,
 } from "./schema";
 import Papa from "papaparse";
 import bcrypt from "bcryptjs";
 import { eq, and } from "drizzle-orm";
+import { autoPackCategoryGBT } from "../lib/gbt";
 
 const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 const EVENT_SLUG = "indonesia-horsebow-competition-2026";
@@ -64,7 +67,7 @@ function normalizeCategorySlug(rawKat: string): string {
   return k;
 }
 
-export async function migrateFromSheet() {
+export async function migrateFromSheet(options: { clearDb?: boolean } = {}) {
   console.log("📥 [Migrasi] Memulai impor data dari Google Spreadsheet Master...");
 
   // 1. Dapatkan Event ID
@@ -75,6 +78,16 @@ export async function migrateFromSheet() {
     throw new Error(`Event dengan slug "${EVENT_SLUG}" tidak ditemukan. Jalankan seed terlebih dahulu.`);
   }
   const eventId = event.id;
+
+  // Bersihkan data lama jika diminta
+  if (options.clearDb) {
+    console.log("🧹 [Migrasi] Membersihkan data peserta, kategori peserta, dan skor lama...");
+    await db.delete(scoreRecords);
+    await db.delete(scoreQueue);
+    await db.delete(participantCategories);
+    await db.delete(participants);
+    console.log("✅ [Migrasi] Data peserta dan scoring berhasil dikosongkan.");
+  }
 
   // 2. Cache Semua Kategori
   const allCategories = await db.query.eventCategories.findMany({
@@ -150,12 +163,17 @@ export async function migrateFromSheet() {
 
   let pesertaInserted = 0;
   let pCatInserted = 0;
+  let lunasSeq = 0;
 
   for (const row of parsedPeserta.data) {
     const uniqueId = cleanString(row["ID Peserta"]);
     const orderId = cleanString(row["Order ID"]);
     const name = cleanString(row["Name"]) || cleanString(row["Nama Peserta"]) || cleanString(row["Nama"]);
     const rawKategori = cleanString(row["Kategori"]);
+    const koordinator = cleanString(row["Koordinator"]) || null;
+    const tipe = cleanString(row["Tipe"]) || "Individu";
+    const totalTagihanRaw = cleanString(row["Total Tagihan"]).replace(/[^0-9]/g, "");
+    const totalPrice = totalTagihanRaw ? parseInt(totalTagihanRaw, 10) : 0;
 
     if (!uniqueId || !name) continue;
 
@@ -187,10 +205,24 @@ export async function migrateFromSheet() {
           gender,
           provinsi: cleanString(row["Provinsi"]) || null,
           kabupatenKota: cleanString(row["Kabupaten/Kota"]) || null,
+          koordinatorName: koordinator,
+          registrationType: tipe,
+          totalPrice,
         })
         .returning();
       participant = newParticipant;
       pesertaInserted++;
+    } else {
+      await db
+        .update(participants)
+        .set({
+          koordinatorName: koordinator || participant.koordinatorName,
+          registrationType: tipe || participant.registrationType,
+          totalPrice: totalPrice || participant.totalPrice,
+          provinsi: cleanString(row["Provinsi"]) || participant.provinsi,
+          kabupatenKota: cleanString(row["Kabupaten/Kota"]) || participant.kabupatenKota,
+        })
+        .where(eq(participants.id, participant.id));
     }
 
     // 4.2 Pasangkan ke Kategori (Bisa multiple kategori jika dipisahkan koma)
@@ -215,8 +247,9 @@ export async function migrateFromSheet() {
       else if (rawStatus.includes("REVISI")) paymentStatus = "REVISI_BUKTI";
 
       const hadir = cleanString(row["Kehadiran"]).toLowerCase() === "hadir";
-      const buktiUrl = cleanString(row["Bukti Pembayaran"]);
-      const fotoAbsenUrl = cleanString(row["Foto"]);
+      const buktiUrl = cleanString(row["Bukti Pembayaran"]) || null;
+      const fotoAbsenUrl = cleanString(row["Foto"]) || null;
+      const paymentSeq = paymentStatus === "LUNAS" ? ++lunasSeq : null;
 
       const existingPCat = await db.query.participantCategories.findFirst({
         where: and(
@@ -230,6 +263,7 @@ export async function migrateFromSheet() {
           participantId: participant.id,
           categoryId: targetCategory.id,
           paymentStatus,
+          paymentSeq,
           paymentVerifiedAt: paymentStatus === "LUNAS" ? new Date() : null,
           buktiUrl,
           hadir,
@@ -241,6 +275,7 @@ export async function migrateFromSheet() {
           .update(participantCategories)
           .set({
             paymentStatus,
+            paymentSeq: paymentSeq || existingPCat.paymentSeq,
             buktiUrl: buktiUrl || existingPCat.buktiUrl,
             hadir: hadir || existingPCat.hadir,
             fotoAbsenUrl: fotoAbsenUrl || existingPCat.fotoAbsenUrl,
@@ -250,15 +285,22 @@ export async function migrateFromSheet() {
     }
   }
 
-  console.log(`🎉 [Migrasi] Selesai! Ditambahkan ${pesertaInserted} peserta baru & ${pCatInserted} entri kategori.`);
+  console.log("🎯 [Migrasi] Mengatur susunan G-BT untuk seluruh kategori...");
+  for (const cat of allCategories) {
+    await autoPackCategoryGBT(cat.id);
+  }
+
+  console.log(`🎉 [Migrasi] Selesai! Ditambahkan ${pesertaInserted} peserta & ${pCatInserted} entri kategori dengan G-BT terpack.`);
 }
 
 // Jalankan jika dipanggil langsung via CLI
 if (import.meta.main) {
-  migrateFromSheet()
+  const shouldClear = process.argv.includes("--clear");
+  migrateFromSheet({ clearDb: shouldClear })
     .then(() => process.exit(0))
     .catch((err) => {
       console.error("❌ [Migrasi] Gagal:", err);
       process.exit(1);
     });
 }
+
