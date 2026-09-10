@@ -104,7 +104,7 @@ adminRouter.get("/participants", async (c) => {
     }
 
     const allParts = await db.query.participants.findMany({
-      orderBy: [asc(participants.name)],
+      orderBy: [asc(participants.createdAt), asc(participants.uniqueId)],
     });
 
     const allPCats = await db.query.participantCategories.findMany();
@@ -115,7 +115,7 @@ adminRouter.get("/participants", async (c) => {
       pCatMap.set(pc.participantId, list);
     }
 
-    let filtered = allParts.map((p) => {
+    let filtered = allParts.map((p, idx) => {
       const pCats = pCatMap.get(p.id) || [];
       const primary = pCats[0];
       const catsInfo = pCats.map((pc) => ({
@@ -135,6 +135,7 @@ adminRouter.get("/participants", async (c) => {
 
       return {
         id: p.id,
+        regNum: idx + 1,
         uniqueId: p.uniqueId,
         name: p.name,
         orderId: p.orderId,
