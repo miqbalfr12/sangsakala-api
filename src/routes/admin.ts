@@ -373,6 +373,85 @@ adminRouter.delete("/participants/:id/categories/:categoryId", async (c) => {
 });
 
 // ==========================================
+// 3D. DELETE /admin/participants/:id
+// Hapus Peserta Secara Permanen Beserta Relasi & Auto-Repack G-BT
+// ==========================================
+adminRouter.delete("/participants/:id", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const user = c.get("user") as any;
+
+    const participant = await db.query.participants.findFirst({
+      where: eq(participants.id, id),
+    });
+
+    if (!participant) {
+      return c.json({ success: false, message: "Peserta tidak ditemukan" }, 404);
+    }
+
+    // Ambil daftar kategori yang diikuti untuk auto-repack G-BT setelah dihapus
+    const pCats = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.participantId, id),
+    });
+
+    const categoryIds = pCats.map((pc) => pc.categoryId);
+
+    // Hapus relasi participantCategories secara eksplisit
+    await db
+      .delete(participantCategories)
+      .where(eq(participantCategories.participantId, id));
+
+    // Hapus scoreQueue jika ada
+    await db
+      .delete(scoreQueue)
+      .where(eq(scoreQueue.participantId, id));
+
+    // Hapus scoreRecords jika ada
+    await db
+      .delete(scoreRecords)
+      .where(eq(scoreRecords.participantId, id));
+
+    // Hapus dari participants
+    await db
+      .delete(participants)
+      .where(eq(participants.id, id));
+
+    // Auto-pack G-BT kembali untuk kategori-kategori yang ditinggalkan agar susunan slot rapi
+    for (const catId of categoryIds) {
+      const category = await db.query.eventCategories.findFirst({
+        where: eq(eventCategories.id, catId),
+      });
+      if (category && !category.isOfficial) {
+        await autoPackCategoryGBT(catId).catch((e) =>
+          console.warn("⚠️ [Repack GBT Error after delete participant]:", e)
+        );
+      }
+    }
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "delete_participant",
+      userName: user?.name || "Admin",
+      detail: {
+        participantId: id,
+        uniqueId: participant.uniqueId,
+        name: participant.name,
+        kontingen: participant.kontingen,
+        orderId: participant.orderId,
+      },
+    });
+
+    return c.json({
+      success: true,
+      message: `Peserta ${participant.name} (${participant.uniqueId}) berhasil dihapus.`,
+    });
+  } catch (error: any) {
+    console.error("❌ [Delete Participant Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
+// ==========================================
 // 4. GET /admin/gbt/:categoryId
 // Grid Visual Bantalan & Slot Target
 // ==========================================
