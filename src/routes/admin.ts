@@ -228,7 +228,7 @@ adminRouter.patch("/participants/:id", async (c) => {
       .set({
         name: name !== undefined ? name : existing.name,
         gender: gender !== undefined ? gender : existing.gender,
-        birthDate: birthDate !== undefined ? birthDate : existing.birthDate,
+        birthDate: birthDate !== undefined ? (parseDateToISO(birthDate) || null) : existing.birthDate,
         whatsapp: whatsapp !== undefined ? whatsapp : existing.whatsapp,
         email: email !== undefined ? email : existing.email,
         kontingen: kontingen !== undefined ? kontingen : existing.kontingen,
@@ -1008,6 +1008,40 @@ function cleanString(val: any): string {
   return String(val).replace(/^'/, "").trim();
 }
 
+function parseDateToISO(val: any): string | null {
+  if (val === null || val === undefined) return null;
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? null : val.toISOString().split("T")[0];
+  }
+
+  const str = String(val).replace(/^'/, "").trim();
+  if (!str || str === "-" || str.toLowerCase() === "null" || str.toLowerCase() === "undefined") {
+    return null;
+  }
+
+  // Format: YYYY-MM-DD or YYYY/MM/DD
+  const ymdMatch = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  if (ymdMatch) {
+    const [, y, m, d] = ymdMatch;
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
+
+  // Format: DD/MM/YYYY or DD-MM-YYYY (format umum Indonesia dari Google Sheets)
+  const dmyMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmyMatch) {
+    const [, d, m, y] = dmyMatch;
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
+
+  // Fallback Date object parser
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return parsed.toISOString().split("T")[0];
+  }
+
+  return null;
+}
+
 function normalizeCategorySlug(rawKat: string): string {
   const k = rawKat.toLowerCase().trim();
   if (k.includes("u9") && (k.includes("pa") || k.includes("putra"))) return "u9-pa";
@@ -1072,6 +1106,11 @@ adminRouter.post("/sync-participants", async (c) => {
         where: eq(participants.uniqueId, uniqueId),
       });
 
+      const rawBirthDate = cleanString(row["Tanggal lahir"]);
+      const parsedBirth = parseDateToISO(rawBirthDate);
+      const rawAge = parseInt(cleanString(row["Umur Saat Acara"]));
+      const parsedAge = !isNaN(rawAge) ? rawAge : null;
+
       if (!participant) {
         const [inserted] = await db
           .insert(participants)
@@ -1080,15 +1119,15 @@ adminRouter.post("/sync-participants", async (c) => {
             eventId: event.id,
             orderId,
             name,
-            email: cleanString(row["Email Address"]) || cleanString(row["Email"]),
-            whatsapp: cleanString(row["No kontak"]) || cleanString(row["WhatsApp"]),
-            kontingen: cleanString(row["Asal Kontingen"]) || cleanString(row["Klub"]),
-            asalSekolah: cleanString(row["Asal Sekolah"]),
-            birthDate: cleanString(row["Tanggal lahir"]) || null,
-            ageAtEvent: parseInt(cleanString(row["Umur Saat Acara"])) || null,
+            email: cleanString(row["Email Address"]) || cleanString(row["Email"]) || null,
+            whatsapp: cleanString(row["No kontak"]) || cleanString(row["WhatsApp"]) || null,
+            kontingen: cleanString(row["Asal Kontingen"]) || cleanString(row["Klub"]) || null,
+            asalSekolah: cleanString(row["Asal Sekolah"]) || null,
+            birthDate: parsedBirth,
+            ageAtEvent: parsedAge,
             gender,
-            provinsi: cleanString(row["Provinsi"]),
-            kabupatenKota: cleanString(row["Kabupaten/Kota"]),
+            provinsi: cleanString(row["Provinsi"]) || null,
+            kabupatenKota: cleanString(row["Kabupaten/Kota"]) || null,
           })
           .returning();
         participant = inserted;
@@ -1102,8 +1141,8 @@ adminRouter.post("/sync-participants", async (c) => {
             whatsapp: cleanString(row["No kontak"]) || cleanString(row["WhatsApp"]) || participant.whatsapp,
             kontingen: cleanString(row["Asal Kontingen"]) || cleanString(row["Klub"]) || participant.kontingen,
             asalSekolah: cleanString(row["Asal Sekolah"]) || participant.asalSekolah,
-            birthDate: cleanString(row["Tanggal lahir"]) || participant.birthDate,
-            ageAtEvent: parseInt(cleanString(row["Umur Saat Acara"])) || participant.ageAtEvent,
+            birthDate: parsedBirth || participant.birthDate,
+            ageAtEvent: parsedAge !== null ? parsedAge : participant.ageAtEvent,
             gender,
             provinsi: cleanString(row["Provinsi"]) || participant.provinsi,
             kabupatenKota: cleanString(row["Kabupaten/Kota"]) || participant.kabupatenKota,

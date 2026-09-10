@@ -18,6 +18,37 @@ function cleanString(val: any): string {
   return String(val).replace(/^'/, "").trim();
 }
 
+function parseDateToISO(val: any): string | null {
+  if (val === null || val === undefined) return null;
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? null : val.toISOString().split("T")[0];
+  }
+
+  const str = String(val).replace(/^'/, "").trim();
+  if (!str || str === "-" || str.toLowerCase() === "null" || str.toLowerCase() === "undefined") {
+    return null;
+  }
+
+  const ymdMatch = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  if (ymdMatch) {
+    const [, y, m, d] = ymdMatch;
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
+
+  const dmyMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmyMatch) {
+    const [, d, m, y] = dmyMatch;
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
+
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return parsed.toISOString().split("T")[0];
+  }
+
+  return null;
+}
+
 function normalizeCategorySlug(rawKat: string): string {
   const k = rawKat.toLowerCase().trim();
   if (k.includes("u9") && (k.includes("pa") || k.includes("putra"))) return "u9-pa";
@@ -147,15 +178,15 @@ export async function migrateFromSheet() {
           eventId,
           orderId: orderId || "DIRECT",
           name,
-          email: cleanString(row["Email Address"]) || cleanString(row["Email"]),
-          whatsapp: cleanString(row["No kontak"]) || cleanString(row["WhatsApp"]),
-          kontingen: cleanString(row["Asal Kontingen"]) || cleanString(row["Klub"]),
-          asalSekolah: cleanString(row["Asal Sekolah"]),
-          birthDate: cleanString(row["Tanggal lahir"]) || null,
-          ageAtEvent: parseInt(cleanString(row["Umur Saat Acara"])) || null,
+          email: cleanString(row["Email Address"]) || cleanString(row["Email"]) || null,
+          whatsapp: cleanString(row["No kontak"]) || cleanString(row["WhatsApp"]) || null,
+          kontingen: cleanString(row["Asal Kontingen"]) || cleanString(row["Klub"]) || null,
+          asalSekolah: cleanString(row["Asal Sekolah"]) || null,
+          birthDate: parseDateToISO(row["Tanggal lahir"]),
+          ageAtEvent: isNaN(parseInt(cleanString(row["Umur Saat Acara"]))) ? null : parseInt(cleanString(row["Umur Saat Acara"])),
           gender,
-          provinsi: cleanString(row["Provinsi"]),
-          kabupatenKota: cleanString(row["Kabupaten/Kota"]),
+          provinsi: cleanString(row["Provinsi"]) || null,
+          kabupatenKota: cleanString(row["Kabupaten/Kota"]) || null,
         })
         .returning();
       participant = newParticipant;
