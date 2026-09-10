@@ -5,16 +5,18 @@ import {
   events,
   eventCategories,
   participants,
+  participantCategories,
   scoreQueue,
   scoreRecords,
   rankings,
   panitiaUsers,
+  aduanMatches,
 } from "../db/schema";
 import { calculateRambahanScores } from "../lib/scoring";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyAccessToken } from "../lib/jwt";
 import bcrypt from "bcryptjs";
-import { eq, and, sql, desc } from "drizzle-orm";
+import { eq, and, sql, desc, asc } from "drizzle-orm";
 
 export const scoresRouter = new Hono();
 
@@ -439,5 +441,330 @@ scoresRouter.get("/stages/:slug", async (c) => {
   } catch (error: any) {
     console.error("❌ [Get Category Stage Error]:", error);
     return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 8. GET /scores/viewer/:categorySlug
+// Endpoint komprehensif untuk score-viewer publik (100% PostgreSQL Lokal & Realtime)
+// ==========================================
+scoresRouter.get("/viewer/:categorySlug", async (c) => {
+  try {
+    const categorySlug = c.req.param("categorySlug");
+
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categorySlug);
+    const category = await db.query.eventCategories.findFirst({
+      where: isUuid
+        ? eq(eventCategories.id, categorySlug)
+        : eq(eventCategories.slug, categorySlug),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: `Kategori "${categorySlug}" tidak ditemukan` }, 404);
+    }
+
+    // 1. Ambil seluruh kategori lomba untuk CategorySwitcher
+    const allCategories = await db.query.eventCategories.findMany({
+      where: eq(eventCategories.isOfficial, false),
+      orderBy: [asc(eventCategories.id)],
+    });
+
+    // 2. Ambil seluruh peserta untuk pemetaan nama & No. Urut Pendaftaran Global
+    const allParts = await db.query.participants.findMany({
+      orderBy: [asc(participants.createdAt)],
+    });
+    const partMap = new Map<string, typeof allParts[0]>();
+    const globalOrderMap = new Map<string, number>();
+    allParts.forEach((p, idx) => {
+      partMap.set(p.id, p);
+      globalOrderMap.set(p.id, idx + 1);
+    });
+
+    // 3. Ambil pendaftaran kategori ini (G-BT & status)
+    const pCats = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.categoryId, category.id),
+      orderBy: [
+        asc(participantCategories.gelombangKual),
+        asc(participantCategories.bantalanKual),
+        asc(participantCategories.targetKual),
+        asc(participantCategories.createdAt),
+      ],
+    });
+    const pCatMap = new Map<string, typeof pCats[0]>();
+    pCats.forEach((pc) => pCatMap.set(pc.participantId, pc));
+
+    // 4. Data Pendaftar untuk tab "daftarpeserta"
+    const parsedPendaftarData = pCats.map((pc, idx) => {
+      const p = partMap.get(pc.participantId);
+      const ban = pc.bantalanKual ?? "";
+      const tgt = pc.targetKual ?? "";
+      const bt = pc.gbtKualLabel || (ban || tgt ? `${ban}-${tgt}` : "-");
+      return {
+        originalIndex: idx,
+        noUrut: (globalOrderMap.get(pc.participantId) || idx + 1).toString(),
+        nama: p?.name || "-",
+        kontingen: p?.kontingen || "-",
+        sekolah: p?.asalSekolah || "-",
+        gelombang: pc.gelombangKual ? pc.gelombangKual.toString() : "-",
+        bt,
+      };
+    });
+
+    // 5. Ambil scoreRecords per rambahan (skor arrow & total)
+    const allScoreRecs = await db.query.scoreRecords.findMany({
+      where: eq(scoreRecords.categoryId, category.id),
+      orderBy: [asc(scoreRecords.rambahanNumber)],
+    });
+    const scoreRecordMap = new Map<string, typeof allScoreRecs[0]>();
+    allScoreRecs.forEach((sr) => {
+      scoreRecordMap.set(`${sr.participantId}-${sr.tahap?.toUpperCase()}-${sr.rambahanNumber}`, sr);
+    });
+
+    // 6. Ambil rankings Kualifikasi & Eliminasi
+    const catRankings = await db.query.rankings.findMany({
+      where: eq(rankings.categoryId, category.id),
+      orderBy: [asc(rankings.rank)],
+    });
+    const kualRankList = catRankings.filter((r) => r.tahap?.toUpperCase() === "KUALIFIKASI");
+    const elimRankList = catRankings.filter((r) => r.tahap?.toUpperCase() === "ELIMINASI");
+
+    const numRambahanKual = category.rambahanKualifikasi || 6;
+    const numRambahanElim = category.rambahanEliminasi || 6;
+
+    // Helper membuat baris PesertaData
+    const buildPesertaDataList = (rankList: typeof catRankings, tahap: "KUALIFIKASI" | "ELIMINASI", numRambahan: number) => {
+      if (rankList.length > 0) {
+        return rankList.map((r) => {
+          const p = partMap.get(r.participantId);
+          const pc = pCatMap.get(r.participantId);
+          const gel = tahap === "KUALIFIKASI" ? pc?.gelombangKual : (pc?.gelombangElim ?? pc?.gelombangKual);
+          const ban = tahap === "KUALIFIKASI" ? pc?.bantalanKual : (pc?.bantalanElim ?? pc?.bantalanKual);
+
+          const rambahanData = [];
+          for (let num = 1; num <= numRambahan; num++) {
+            const rec = scoreRecordMap.get(`${r.participantId}-${tahap}-${num}`);
+            rambahanData.push({
+              nomor: num,
+              arrows: rec?.scores || [],
+              totalRambahan: rec ? rec.total : "-",
+            });
+          }
+
+          return {
+            gelombang: gel ? gel.toString() : "-",
+            bantalan: ban ? ban.toString() : "-",
+            nama: p?.name || "-",
+            kontingen: p?.kontingen || "-",
+            totalSkor: r.totalSkor !== null && r.totalSkor !== undefined ? r.totalSkor : "-",
+            rank: r.rank ? r.rank.toString() : "-",
+            rambahanData,
+          };
+        });
+      }
+
+      // Jika belum ada ranking, tampilkan seluruh peserta terdaftar
+      return pCats.map((pc) => {
+        const p = partMap.get(pc.participantId);
+        const gel = tahap === "KUALIFIKASI" ? pc.gelombangKual : (pc.gelombangElim ?? pc.gelombangKual);
+        const ban = tahap === "KUALIFIKASI" ? pc.bantalanKual : (pc.bantalanElim ?? pc.bantalanKual);
+
+        const rambahanData = [];
+        for (let num = 1; num <= numRambahan; num++) {
+          rambahanData.push({
+            nomor: num,
+            arrows: [],
+            totalRambahan: "-",
+          });
+        }
+
+        return {
+          gelombang: gel ? gel.toString() : "-",
+          bantalan: ban ? ban.toString() : "-",
+          nama: p?.name || "-",
+          kontingen: p?.kontingen || "-",
+          totalSkor: "-",
+          rank: "-",
+          rambahanData,
+        };
+      });
+    };
+
+    const parsedPesertaData = buildPesertaDataList(kualRankList, "KUALIFIKASI", numRambahanKual);
+    const parsedEliminasiData = elimRankList.length > 0
+      ? buildPesertaDataList(elimRankList, "ELIMINASI", numRambahanElim)
+      : [];
+
+    // 7. Ambil Aduan / Bracket Data
+    let parsedAduanData: any = null;
+    const matches = await db.query.aduanMatches.findMany({
+      where: eq(aduanMatches.categoryId, category.id),
+      orderBy: [asc(aduanMatches.matchNumber)],
+    });
+
+    const quotaAduan = category.quotaAduan || 16;
+
+    if (matches.length > 0) {
+      const roundMap = new Map<string, any[]>();
+      let juara3Match: any = null;
+      let championName = "";
+      let championKontingen = "";
+      let juara2Name = "";
+      let juara2Kontingen = "";
+      let juara3Name = "";
+      let juara3Kontingen = "";
+
+      for (const m of matches) {
+        const pA = m.participantAId ? partMap.get(m.participantAId) : null;
+        const pB = m.participantBId ? partMap.get(m.participantBId) : null;
+
+        const matchObj = {
+          id: m.id,
+          participants: [
+            {
+              label: m.participantAId ? `#${m.matchNumber}A` : "BYE",
+              name: pA ? pA.name : (m.participantAId ? "TBD" : "BYE"),
+              kontingen: pA ? pA.kontingen || "-" : "-",
+              totalScore: m.scoreA !== null ? m.scoreA.toString() : "-",
+              details: [],
+              isWinner: m.winnerId && m.winnerId === m.participantAId,
+            },
+            {
+              label: m.participantBId ? `#${m.matchNumber}B` : "BYE",
+              name: pB ? pB.name : (m.participantBId ? "TBD" : "BYE"),
+              kontingen: pB ? pB.kontingen || "-" : "-",
+              totalScore: m.scoreB !== null ? m.scoreB.toString() : "-",
+              details: [],
+              isWinner: m.winnerId && m.winnerId === m.participantBId,
+            },
+          ],
+        };
+
+        const rLower = (m.round || "").toLowerCase();
+        if (rLower.includes("juara 3") || rLower.includes("bronze") || rLower.includes("j3")) {
+          juara3Match = matchObj;
+          if (m.status === "DONE" && m.winnerId) {
+            const winP = partMap.get(m.winnerId);
+            juara3Name = winP?.name || "";
+            juara3Kontingen = winP?.kontingen || "";
+          }
+        } else {
+          const list = roundMap.get(m.round) || [];
+          list.push(matchObj);
+          roundMap.set(m.round, list);
+
+          if (rLower.includes("final") && m.status === "DONE" && m.winnerId) {
+            const winP = partMap.get(m.winnerId);
+            const loseId = m.winnerId === m.participantAId ? m.participantBId : m.participantAId;
+            const loseP = loseId ? partMap.get(loseId) : null;
+            championName = winP?.name || "";
+            championKontingen = winP?.kontingen || "";
+            juara2Name = loseP?.name || "";
+            juara2Kontingen = loseP?.kontingen || "";
+          }
+        }
+      }
+
+      const rounds = Array.from(roundMap.entries()).map(([title, matches]) => ({
+        title,
+        matches,
+      }));
+
+      parsedAduanData = {
+        baganSize: quotaAduan,
+        rounds,
+        juara3Match,
+        championName,
+        championKontingen,
+        juara2Name,
+        juara2Kontingen,
+        juara3Name,
+        juara3Kontingen,
+      };
+    } else {
+      const sourceList = elimRankList.length > 0 ? elimRankList : kualRankList;
+      if (sourceList.length > 0) {
+        const qualified = sourceList.slice(0, quotaAduan);
+        const pairings16 = [
+          { m: 1, sA: 1, sB: 16 },
+          { m: 2, sA: 8, sB: 9 },
+          { m: 3, sA: 4, sB: 13 },
+          { m: 4, sA: 5, sB: 12 },
+          { m: 5, sA: 2, sB: 15 },
+          { m: 6, sA: 7, sB: 10 },
+          { m: 7, sA: 3, sB: 14 },
+          { m: 8, sA: 6, sB: 11 },
+        ];
+
+        const initialMatches = pairings16.map((p) => {
+          const rankA = qualified[p.sA - 1];
+          const rankB = qualified[p.sB - 1];
+          const partA = rankA ? partMap.get(rankA.participantId) : null;
+          const partB = rankB ? partMap.get(rankB.participantId) : null;
+
+          return {
+            id: `match-${p.m}`,
+            participants: [
+              {
+                label: `Seed #${p.sA}`,
+                name: partA ? partA.name : (p.sA <= qualified.length ? "TBD" : "BYE"),
+                kontingen: partA ? partA.kontingen || "-" : "-",
+                totalScore: "-",
+                details: [],
+                isWinner: false,
+              },
+              {
+                label: `Seed #${p.sB}`,
+                name: partB ? partB.name : (p.sB <= qualified.length ? "TBD" : "BYE"),
+                kontingen: partB ? partB.kontingen || "-" : "-",
+                totalScore: "-",
+                details: [],
+                isWinner: false,
+              },
+            ],
+          };
+        });
+
+        parsedAduanData = {
+          baganSize: quotaAduan,
+          rounds: [
+            {
+              title: quotaAduan === 16 ? "Babak 1/8" : "Babak 1/4",
+              matches: initialMatches,
+            },
+          ],
+        };
+      }
+    }
+
+    return c.json({
+      success: true,
+      category: {
+        id: category.id,
+        slug: category.slug,
+        name: category.name,
+        showKualifikasi: Boolean(category.showKualifikasi),
+        showEliminasi: Boolean(category.showEliminasi),
+        showAduan: Boolean(category.showAduan),
+        rambahanKualifikasi: numRambahanKual,
+        rambahanEliminasi: numRambahanElim,
+        quotaEliminasi: category.quotaEliminasi || 32,
+        quotaAduan,
+      },
+      categories: allCategories.map((c) => ({
+        id: c.id,
+        slug: c.slug,
+        name: c.name,
+        showKualifikasi: Boolean(c.showKualifikasi),
+        showEliminasi: Boolean(c.showEliminasi),
+        showAduan: Boolean(c.showAduan),
+      })),
+      parsedPendaftarData,
+      parsedPesertaData,
+      parsedEliminasiData,
+      parsedAduanData,
+    });
+  } catch (error: any) {
+    console.error("❌ [Scores Viewer Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
