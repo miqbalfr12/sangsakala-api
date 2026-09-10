@@ -60,6 +60,20 @@ export const eventCategories = pgTable("event_categories", {
   showEliminasi: boolean("show_eliminasi").notNull().default(false),
   showAduan: boolean("show_aduan").notNull().default(false),
 
+  // Penanda Kategori Official / Pendamping (Non-Tanding)
+  isOfficial: boolean("is_official").notNull().default(false),
+
+  // Konfigurasi Lapangan Khusus Eliminasi
+  startBantalanEliminasi: integer("start_bantalan_eliminasi").notNull().default(1),
+  maxBantalanEliminasi: integer("max_bantalan_eliminasi").notNull().default(50),
+  targetPerBantalanEliminasi: integer("target_per_bantalan_eliminasi").notNull().default(2),
+
+  // Konfigurasi Lapangan Khusus Aduan
+  penilaianAduan: text("penilaian_aduan").notNull().default("Total Poin"), // "Total Poin" | "Set System"
+  startBantalanAduan: integer("start_bantalan_aduan").notNull().default(1),
+  maxBantalanAduan: integer("max_bantalan_aduan").notNull().default(50),
+  targetPerBantalanAduan: integer("target_per_bantalan_aduan").notNull().default(2),
+
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

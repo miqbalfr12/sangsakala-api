@@ -175,13 +175,23 @@ adminRouter.get("/participants", async (c) => {
 
 // ==========================================
 // 3. PATCH /admin/participants/:id
-// Inline Edit Biodata Peserta & Audit Trail
+// Inline & Full Edit Biodata Peserta & Audit Trail
 // ==========================================
 adminRouter.patch("/participants/:id", async (c) => {
   try {
     const id = c.req.param("id");
     const body = await c.req.json().catch(() => ({}));
-    const { name, kontingen, whatsapp, asalSekolah } = body;
+    const {
+      name,
+      gender,
+      birthDate,
+      whatsapp,
+      email,
+      kontingen,
+      asalSekolah,
+      status,
+      hadir,
+    } = body;
 
     const existing = await db.query.participants.findFirst({
       where: eq(participants.id, id),
@@ -195,11 +205,28 @@ adminRouter.patch("/participants/:id", async (c) => {
       .update(participants)
       .set({
         name: name !== undefined ? name : existing.name,
-        kontingen: kontingen !== undefined ? kontingen : existing.kontingen,
+        gender: gender !== undefined ? gender : existing.gender,
+        birthDate: birthDate !== undefined ? birthDate : existing.birthDate,
         whatsapp: whatsapp !== undefined ? whatsapp : existing.whatsapp,
+        email: email !== undefined ? email : existing.email,
+        kontingen: kontingen !== undefined ? kontingen : existing.kontingen,
         asalSekolah: asalSekolah !== undefined ? asalSekolah : existing.asalSekolah,
       })
       .where(eq(participants.id, id));
+
+    // Jika admin mengubah status pembayaran atau kehadiran secara global untuk peserta ini
+    if (status !== undefined || hadir !== undefined) {
+      const updateData: any = {};
+      if (status !== undefined) updateData.paymentStatus = status;
+      if (hadir !== undefined) {
+        updateData.hadir = hadir;
+        if (hadir) updateData.waktuHadir = new Date();
+      }
+      await db
+        .update(participantCategories)
+        .set(updateData)
+        .where(eq(participantCategories.participantId, id));
+    }
 
     // Audit Trail
     await db.insert(activityLogs).values({
@@ -209,12 +236,114 @@ adminRouter.patch("/participants/:id", async (c) => {
         participantId: id,
         uniqueId: existing.uniqueId,
         before: { name: existing.name, kontingen: existing.kontingen },
-        after: { name, kontingen },
+        after: { name, kontingen, status, hadir },
       },
     });
 
     return c.json({ success: true, message: "Data peserta berhasil diperbarui" });
   } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 3B. POST /admin/participants/:id/categories
+// Tambah Kategori untuk Peserta
+// ==========================================
+adminRouter.post("/participants/:id/categories", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const { categoryId, paymentStatus = "LUNAS" } = body;
+
+    if (!categoryId) {
+      return c.json({ success: false, message: "Category ID wajib diisi" }, 400);
+    }
+
+    const participant = await db.query.participants.findFirst({
+      where: eq(participants.id, id),
+    });
+    if (!participant) {
+      return c.json({ success: false, message: "Peserta tidak ditemukan" }, 404);
+    }
+
+    const category = await db.query.eventCategories.findFirst({
+      where: eq(eventCategories.id, categoryId),
+    });
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    const existingPCat = await db.query.participantCategories.findFirst({
+      where: and(
+        eq(participantCategories.participantId, id),
+        eq(participantCategories.categoryId, categoryId)
+      ),
+    });
+    if (existingPCat) {
+      return c.json({ success: false, message: `Peserta sudah terdaftar di kategori ${category.name}` }, 400);
+    }
+
+    await db.insert(participantCategories).values({
+      participantId: id,
+      categoryId: categoryId,
+      paymentStatus: paymentStatus,
+      gbtKualLabel: "-",
+    });
+
+    // Jika bukan official dan status LUNAS, susun ulang G-BT
+    if (!category.isOfficial && paymentStatus === "LUNAS") {
+      await autoPackCategoryGBT(categoryId);
+    }
+
+    return c.json({
+      success: true,
+      message: `Berhasil menambahkan peserta ke kategori ${category.name}`,
+    });
+  } catch (error: any) {
+    console.error("❌ [Add Participant Category Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 3C. DELETE /admin/participants/:id/categories/:categoryId
+// Hapus Kategori dari Peserta
+// ==========================================
+adminRouter.delete("/participants/:id/categories/:categoryId", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const categoryId = c.req.param("categoryId");
+
+    const category = await db.query.eventCategories.findFirst({
+      where: eq(eventCategories.id, categoryId),
+    });
+
+    const deleted = await db
+      .delete(participantCategories)
+      .where(
+        and(
+          eq(participantCategories.participantId, id),
+          eq(participantCategories.categoryId, categoryId)
+        )
+      )
+      .returning();
+
+    if (deleted.length === 0) {
+      return c.json({ success: false, message: "Relasi kategori peserta tidak ditemukan" }, 404);
+    }
+
+    // Susun ulang slot kategori yang ditinggalkan jika bukan official
+    if (category && !category.isOfficial) {
+      await autoPackCategoryGBT(categoryId);
+    }
+
+    return c.json({
+      success: true,
+      message: `Berhasil menghapus kategori ${category?.name || ""} dari peserta`,
+    });
+  } catch (error: any) {
+    console.error("❌ [Delete Participant Category Error]:", error);
     return c.json({ success: false, message: error.message }, 500);
   }
 });
@@ -325,7 +454,7 @@ adminRouter.patch("/gbt/config/:categoryId", async (c) => {
     }
 
     let repackedCount = 0;
-    if (autoRepack) {
+    if (autoRepack && !updatedCat.isOfficial) {
       repackedCount = await autoPackCategoryGBT(categoryId);
     }
 
@@ -337,6 +466,86 @@ adminRouter.patch("/gbt/config/:categoryId", async (c) => {
     });
   } catch (error: any) {
     console.error("❌ [GBT Config Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 4C. GET & PATCH /admin/categories/:id/settings
+// Pengaturan Format Pertandingan Lengkap 3-Tahap (Kualifikasi, Eliminasi, Aduan)
+// ==========================================
+adminRouter.get("/categories/:id/settings", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const category = await db.query.eventCategories.findFirst({
+      where: or(eq(eventCategories.id, id), eq(eventCategories.slug, id)),
+    });
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+    return c.json({ success: true, category });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+adminRouter.patch("/categories/:id/settings", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+
+    const updateData: any = {};
+    // Kualifikasi
+    if (body.rambahanKualifikasi !== undefined) updateData.rambahanKualifikasi = Number(body.rambahanKualifikasi);
+    if (body.arrowKualifikasi !== undefined) updateData.arrowKualifikasi = Number(body.arrowKualifikasi);
+    if (body.maxBantalan !== undefined) updateData.maxBantalan = Number(body.maxBantalan);
+    if (body.targetPerBantalan !== undefined) updateData.targetPerBantalan = Number(body.targetPerBantalan);
+    if (body.startBantalan !== undefined) updateData.startBantalan = Number(body.startBantalan);
+    if (body.startGelombang !== undefined) updateData.startGelombang = Number(body.startGelombang);
+
+    // Eliminasi
+    if (body.quotaEliminasi !== undefined) updateData.quotaEliminasi = Number(body.quotaEliminasi);
+    if (body.rambahanEliminasi !== undefined) updateData.rambahanEliminasi = Number(body.rambahanEliminasi);
+    if (body.arrowEliminasi !== undefined) updateData.arrowEliminasi = Number(body.arrowEliminasi);
+    if (body.maxBantalanEliminasi !== undefined) updateData.maxBantalanEliminasi = Number(body.maxBantalanEliminasi);
+    if (body.targetPerBantalanEliminasi !== undefined) updateData.targetPerBantalanEliminasi = Number(body.targetPerBantalanEliminasi);
+    if (body.startBantalanEliminasi !== undefined) updateData.startBantalanEliminasi = Number(body.startBantalanEliminasi);
+
+    // Aduan
+    if (body.quotaAduan !== undefined) updateData.quotaAduan = Number(body.quotaAduan);
+    if (body.penilaianAduan !== undefined) updateData.penilaianAduan = String(body.penilaianAduan);
+    if (body.rambahanAduan !== undefined) updateData.rambahanAduan = Number(body.rambahanAduan);
+    if (body.arrowAduan !== undefined) updateData.arrowAduan = Number(body.arrowAduan);
+    if (body.maxBantalanAduan !== undefined) updateData.maxBantalanAduan = Number(body.maxBantalanAduan);
+    if (body.targetPerBantalanAduan !== undefined) updateData.targetPerBantalanAduan = Number(body.targetPerBantalanAduan);
+    if (body.startBantalanAduan !== undefined) updateData.startBantalanAduan = Number(body.startBantalanAduan);
+
+    // Visibilitas
+    if (body.showKualifikasi !== undefined) updateData.showKualifikasi = Boolean(body.showKualifikasi);
+    if (body.showEliminasi !== undefined) updateData.showEliminasi = Boolean(body.showEliminasi);
+    if (body.showAduan !== undefined) updateData.showAduan = Boolean(body.showAduan);
+
+    const [updated] = await db
+      .update(eventCategories)
+      .set(updateData)
+      .where(or(eq(eventCategories.id, id), eq(eventCategories.slug, id)))
+      .returning();
+
+    if (!updated) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    if (body.autoRepack && !updated.isOfficial) {
+      await autoPackCategoryGBT(updated.id);
+    }
+
+    return c.json({
+      success: true,
+      message: `Format pertandingan untuk ${updated.name} berhasil disimpan`,
+      category: updated,
+    });
+  } catch (error: any) {
+    console.error("❌ [Category Settings Update Error]:", error);
     return c.json({ success: false, message: error.message }, 500);
   }
 });

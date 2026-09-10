@@ -1,4 +1,4 @@
-﻿import { db } from "../db";
+import { db } from "../db";
 import { eventCategories, participantCategories } from "../db/schema";
 import { eq, and, asc } from "drizzle-orm";
 
@@ -43,6 +43,20 @@ export async function autoPackCategoryGBT(categoryId: string): Promise<number> {
     where: eq(eventCategories.id, categoryId),
   });
   if (!category) return 0;
+
+  // Proteksi: Official / Pendamping tidak bertanding dan tidak memiliki nomor G-BT
+  if (category.isOfficial || category.slug === "official" || category.name.toLowerCase().includes("official")) {
+    await db
+      .update(participantCategories)
+      .set({
+        gbtKualLabel: "-",
+        gelombangKual: null,
+        bantalanKual: null,
+        targetKual: null,
+      })
+      .where(eq(participantCategories.categoryId, categoryId));
+    return 0;
+  }
 
   // Ambil semua peserta LUNAS di kategori ini yang bukan manual override
   const pCats = await db.query.participantCategories.findMany({
