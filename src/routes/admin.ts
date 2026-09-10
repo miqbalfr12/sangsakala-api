@@ -1248,6 +1248,13 @@ adminRouter.get("/stages", async (c) => {
         quotaKualifikasi: eventCategories.quotaKualifikasi,
         quotaEliminasi: eventCategories.quotaEliminasi,
         quotaAduan: eventCategories.quotaAduan,
+        rambahanKualifikasi: eventCategories.rambahanKualifikasi,
+        arrowKualifikasi: eventCategories.arrowKualifikasi,
+        rambahanEliminasi: eventCategories.rambahanEliminasi,
+        arrowEliminasi: eventCategories.arrowEliminasi,
+        rambahanAduan: eventCategories.rambahanAduan,
+        arrowAduan: eventCategories.arrowAduan,
+        penilaianAduan: eventCategories.penilaianAduan,
         isOfficial: eventCategories.isOfficial,
       })
       .from(eventCategories)
