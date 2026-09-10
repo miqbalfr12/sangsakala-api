@@ -185,19 +185,24 @@ scoresRouter.post("/input", async (c) => {
     await updateCategoryRankings(event.id, category.id, tahap, category.quotaEliminasi || 32);
 
     // 4. Antrekan Dual-Write ke Google Sheets (Background)
-    enqueueGasSync("input-score", {
-      action: "input-score",
-      isMaster: true,
-      spreadsheetId: MASTER_SPREADSHEET_ID,
-      dataEntryName: finalDataEntryName,
-      queueRowIndex: data.queueRowIndex,
-      idPeserta: data.idPeserta,
-      kategori: data.kategori,
-      tahapan: data.tahapan,
-      rambahan: data.rambahan,
-      scores: data.scores,
-      photoUrl: data.photoUrl,
-    }).catch((err) => console.warn("⚠️ [Score] Enqueue GAS error:", err));
+    // BYPASS: Jangan sinkronkan ke Master Spreadsheet live jika kategori simulasi/demo lokal
+    if (category.slug !== "demo-template") {
+      enqueueGasSync("input-score", {
+        action: "input-score",
+        isMaster: true,
+        spreadsheetId: MASTER_SPREADSHEET_ID,
+        dataEntryName: finalDataEntryName,
+        queueRowIndex: data.queueRowIndex,
+        idPeserta: data.idPeserta,
+        kategori: data.kategori,
+        tahapan: data.tahapan,
+        rambahan: data.rambahan,
+        scores: data.scores,
+        photoUrl: data.photoUrl,
+      }).catch((err) => console.warn("⚠️ [Score] Enqueue GAS error:", err));
+    } else {
+      console.log(`🔒 [Score Sandbox] Input skor untuk ${data.idPeserta} (${category.name}) disimpan lokal, GAS sync di-bypass.`);
+    }
 
     // Beritahu Socket Server untuk pre-warm & refresh cache livescore
     const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";

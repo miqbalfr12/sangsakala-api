@@ -142,17 +142,30 @@ absenRouter.post("/", async (c) => {
       })
       .where(eq(participantCategories.participantId, participant.id));
 
-    // Enqueue dual-write sync ke GAS di latar belakang
-    enqueueGasSync("absen", {
-      action: "absen",
-      spreadsheetId: MASTER_SPREADSHEET_ID,
-      isMaster: true,
-      idPeserta,
-      fileBase64: fileBase64 || "",
-      mimeType: mimeType || "image/jpeg",
-      fileName: fileName || `${idPeserta}_absen.jpg`,
-      photoUrl,
-    }).catch((err) => console.warn("⚠️ [Absen] GAS sync warning:", err));
+    // Cek apakah peserta ini hanya terdaftar dalam kategori simulasi (demo-template)
+    const pCats = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.participantId, participant.id),
+    });
+    const allCats = await db.query.eventCategories.findMany();
+    const catMap = new Map<string, typeof allCats[0]>();
+    for (const cat of allCats) catMap.set(cat.id, cat);
+    const isOnlyDemo = pCats.length > 0 && pCats.every((pc) => catMap.get(pc.categoryId)?.slug === "demo-template");
+
+    // Enqueue dual-write sync ke GAS di latar belakang jika bukan hanya simulasi lokal
+    if (!isOnlyDemo) {
+      enqueueGasSync("absen", {
+        action: "absen",
+        spreadsheetId: MASTER_SPREADSHEET_ID,
+        isMaster: true,
+        idPeserta,
+        fileBase64: fileBase64 || "",
+        mimeType: mimeType || "image/jpeg",
+        fileName: fileName || `${idPeserta}_absen.jpg`,
+        photoUrl,
+      }).catch((err) => console.warn("⚠️ [Absen] GAS sync warning:", err));
+    } else {
+      console.log(`🔒 [Absen Sandbox] Absen untuk ${idPeserta} (${participant.name}) disimpan lokal, GAS sync di-bypass.`);
+    }
 
     return c.json({
       success: true,
