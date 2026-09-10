@@ -286,6 +286,62 @@ adminRouter.get("/gbt/:categoryId", async (c) => {
 });
 
 // ==========================================
+// 4B. PATCH /admin/gbt/config/:categoryId
+// Konfigurasi Gelombang Awal, Bantalan Awal, Max Bantalan, Target per Bantalan
+// ==========================================
+const gbtConfigSchema = z.object({
+  startGelombang: z.coerce.number().min(1).default(1),
+  startBantalan: z.coerce.number().min(1).default(1),
+  maxBantalan: z.coerce.number().min(1).default(10),
+  targetPerBantalan: z.coerce.number().min(1).max(6).default(3),
+  autoRepack: z.boolean().optional().default(false),
+});
+
+adminRouter.patch("/gbt/config/:categoryId", async (c) => {
+  try {
+    const categoryId = c.req.param("categoryId");
+    const body = await c.req.json().catch(() => ({}));
+    const parseResult = gbtConfigSchema.safeParse(body);
+
+    if (!parseResult.success) {
+      return c.json({ success: false, message: "Validasi gagal", errors: parseResult.error.format() }, 400);
+    }
+
+    const { startGelombang, startBantalan, maxBantalan, targetPerBantalan, autoRepack } = parseResult.data;
+
+    const [updatedCat] = await db
+      .update(eventCategories)
+      .set({
+        startGelombang,
+        startBantalan,
+        maxBantalan,
+        targetPerBantalan,
+      })
+      .where(eq(eventCategories.id, categoryId))
+      .returning();
+
+    if (!updatedCat) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    let repackedCount = 0;
+    if (autoRepack) {
+      repackedCount = await autoPackCategoryGBT(categoryId);
+    }
+
+    return c.json({
+      success: true,
+      message: `Konfigurasi G-BT untuk ${updatedCat.name} berhasil disimpan.${autoRepack ? ` (${repackedCount} atlet langsung disusun ulang)` : ""}`,
+      category: updatedCat,
+      repackedCount,
+    });
+  } catch (error: any) {
+    console.error("❌ [GBT Config Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
 // 5. POST /admin/gbt/override
 // Manual Override Posisi Bantalan di Lapangan
 // ==========================================
