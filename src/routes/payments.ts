@@ -223,15 +223,23 @@ paymentsRouter.post("/validate", async (c) => {
       }
     }
 
-    // 6. Enqueue Dual-Write sync ke Google Sheets via BullMQ
-    enqueueGasSync("validate-payment", {
-      action: "validate-payment",
-      orderId,
-      spreadsheetId: MASTER_SPREADSHEET_ID,
-      isMaster: true,
-      isResend: !!isResend,
-      verifiedBy: authCheck.userName,
-    }).catch((err) => console.warn("⚠️ [Payments] GAS sync enqueue warning:", err));
+    // 6. Enqueue Dual-Write sync ke Google Sheets via BullMQ (hanya untuk kategori resmi)
+    const isOnlyDemo = Array.from(affectedCategoryIds).every(
+      (catId) => catMap.get(catId)?.slug === "demo-template"
+    );
+
+    if (!isOnlyDemo) {
+      enqueueGasSync("validate-payment", {
+        action: "validate-payment",
+        orderId,
+        spreadsheetId: MASTER_SPREADSHEET_ID,
+        isMaster: true,
+        isResend: !!isResend,
+        verifiedBy: authCheck.userName,
+      }).catch((err) => console.warn("⚠️ [Payments] GAS sync enqueue warning:", err));
+    } else {
+      console.log("🛡️ [Payments Sandbox] Validasi pembayaran kategori simulasi, TIDAK mengantrekan sync ke Google Sheets live (Aman).");
+    }
 
     return c.json({
       success: true,

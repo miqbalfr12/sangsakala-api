@@ -107,13 +107,22 @@ registerRouter.post("/", async (c) => {
       });
     }
 
-    // Antrekan Dual-Write ke Google Sheets di Background via BullMQ
-    enqueueGasSync("registration", {
-      action: "registration",
-      spreadsheetId: MASTER_SPREADSHEET_ID,
-      isMaster: true,
-      ...data,
-    }).catch((err) => console.warn("⚠️ [Register] Enqueue GAS warning:", err));
+    // Cek apakah pendaftaran merupakan kategori simulasi (demo-template)
+    const isSimulation = data.participants.some((p: any) =>
+      p.categoryIds?.some((c: string) => c.toLowerCase().includes("demo"))
+    );
+
+    if (!isSimulation) {
+      // Antrekan Dual-Write ke Google Sheets di Background via BullMQ
+      enqueueGasSync("registration", {
+        action: "registration",
+        spreadsheetId: MASTER_SPREADSHEET_ID,
+        isMaster: true,
+        ...data,
+      }).catch((err) => console.warn("⚠️ [Register] Enqueue GAS warning:", err));
+    } else {
+      console.log("🛡️ [Register Sandbox] Pendaftaran kategori simulasi disimpan di database lokal, TIDAK dikirim ke Google Sheets live (Aman).");
+    }
 
     return c.json({
       success: true,
