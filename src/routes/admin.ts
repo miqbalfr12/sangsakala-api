@@ -54,9 +54,14 @@ adminRouter.get("/stats", async (c) => {
       .from(gasSyncLog)
       .where(eq(gasSyncLog.status, "FAILED"));
 
-    const categories = await db.query.eventCategories.findMany({
+    const rawCategories = await db.query.eventCategories.findMany({
       orderBy: [asc(eventCategories.name)],
     });
+
+    const categories = rawCategories.map((cat) => ({
+      ...cat,
+      isOfficial: Boolean(cat.isOfficial) || cat.slug === "official" || cat.name.toLowerCase().includes("official"),
+    }));
 
     return c.json({
       success: true,
@@ -362,6 +367,20 @@ adminRouter.get("/gbt/:categoryId", async (c) => {
 
     if (!category) {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    if (category.isOfficial || category.slug === "official" || category.name.toLowerCase().includes("official")) {
+      return c.json({
+        success: true,
+        category: {
+          id: category.id,
+          name: category.name,
+          slug: category.slug,
+          isOfficial: true,
+        },
+        slots: [],
+        message: "Kategori Official / Pendamping tidak memiliki bantalan target (Non-Tanding)",
+      });
     }
 
     // Ambil peserta lunas di kategori ini
@@ -946,7 +965,7 @@ async function notifySocketLiveScore(kategoriSlug?: string) {
 // ==========================================
 adminRouter.get("/stages", async (c) => {
   try {
-    const categories = await db
+    const rawCategories = await db
       .select({
         id: eventCategories.id,
         slug: eventCategories.slug,
@@ -957,9 +976,14 @@ adminRouter.get("/stages", async (c) => {
         quotaKualifikasi: eventCategories.quotaKualifikasi,
         quotaEliminasi: eventCategories.quotaEliminasi,
         quotaAduan: eventCategories.quotaAduan,
+        isOfficial: eventCategories.isOfficial,
       })
       .from(eventCategories)
       .orderBy(asc(eventCategories.name));
+
+    const categories = rawCategories.filter(
+      (c) => !c.isOfficial && c.slug !== "official" && !c.name?.toLowerCase().includes("official")
+    );
 
     return c.json({ success: true, categories });
   } catch (error: any) {
