@@ -143,6 +143,8 @@ adminRouter.get("/participants", async (c) => {
         whatsapp: p.whatsapp || "-",
         email: p.email || "-",
         gender: p.gender || "-",
+        provinsi: p.provinsi || "-",
+        kabupatenKota: p.kabupatenKota || "-",
         primaryStatus: primary?.paymentStatus || "PENDING",
         primaryHadir: primary?.hadir || false,
         primaryGbt: primary?.gbtKualLabel || "-",
@@ -157,7 +159,9 @@ adminRouter.get("/participants", async (c) => {
           p.name.toLowerCase().includes(q) ||
           p.uniqueId.toLowerCase().includes(q) ||
           p.kontingen.toLowerCase().includes(q) ||
-          p.orderId.toLowerCase().includes(q)
+          p.orderId.toLowerCase().includes(q) ||
+          (p.provinsi && p.provinsi.toLowerCase().includes(q)) ||
+          (p.kabupatenKota && p.kabupatenKota.toLowerCase().includes(q))
       );
     }
 
@@ -200,6 +204,8 @@ adminRouter.patch("/participants/:id", async (c) => {
       email,
       kontingen,
       asalSekolah,
+      provinsi,
+      kabupatenKota,
       status,
       hadir,
     } = body;
@@ -222,6 +228,8 @@ adminRouter.patch("/participants/:id", async (c) => {
         email: email !== undefined ? email : existing.email,
         kontingen: kontingen !== undefined ? kontingen : existing.kontingen,
         asalSekolah: asalSekolah !== undefined ? asalSekolah : existing.asalSekolah,
+        provinsi: provinsi !== undefined ? provinsi : existing.provinsi,
+        kabupatenKota: kabupatenKota !== undefined ? kabupatenKota : existing.kabupatenKota,
       })
       .where(eq(participants.id, id));
 
