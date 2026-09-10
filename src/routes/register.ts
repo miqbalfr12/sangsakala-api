@@ -66,6 +66,9 @@ registerRouter.post("/", async (c) => {
           gender: p.gender || null,
           provinsi: data.provinsi || null,
           kabupatenKota: data.kabupatenKota || null,
+          koordinatorName: data.koordinatorName || (data.registrationType === "Individu" ? p.name : data.klub || p.name),
+          registrationType: data.registrationType || (data.participants.length > 1 ? "Kolektif" : "Individu"),
+          totalPrice: data.totalPrice ? Number(data.totalPrice) : 0,
         })
         .onConflictDoUpdate({
           target: participants.uniqueId,
@@ -73,6 +76,9 @@ registerRouter.post("/", async (c) => {
             name: p.name,
             kontingen: data.klub || null,
             asalSekolah: p.asalSekolah || null,
+            koordinatorName: data.koordinatorName || (data.registrationType === "Individu" ? p.name : data.klub || p.name),
+            registrationType: data.registrationType || (data.participants.length > 1 ? "Kolektif" : "Individu"),
+            totalPrice: data.totalPrice ? Number(data.totalPrice) : 0,
           },
         })
         .returning();
@@ -244,7 +250,34 @@ registerRouter.post("/dashboard-data", async (c) => {
 
     let primaryStatus = "PENDING";
     let primaryBukti = "";
+
+    // Cek apakah ada bypass gratis untuk order ini
+    const isFreeBypass = allOrderParts.some((p) => p.isFreeBypass);
     let totalTagihan = 0;
+
+    if (!isFreeBypass) {
+      for (const p of allOrderParts) {
+        const pCats = pCatByPart.get(p.id) || [];
+        for (const pc of pCats) {
+          const cat = catMap.get(pc.categoryId);
+          const slug = cat?.slug?.toLowerCase() || "";
+          const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
+          const price = cat?.price ?? (isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000);
+          totalTagihan += price;
+        }
+      }
+
+      // Jika kategori tidak ditemukan atau 0, gunakan totalPrice yang tersimpan jika ada
+      if (totalTagihan === 0 && allOrderParts[0]?.totalPrice) {
+        totalTagihan = allOrderParts[0].totalPrice;
+      }
+    }
+
+    const orderKoordinator =
+      allOrderParts[0]?.koordinatorName ||
+      allOrderParts[0]?.kontingen ||
+      allOrderParts[0]?.name ||
+      "Anonim";
 
     const participantsList = allOrderParts.map((p) => {
       const pCats = pCatByPart.get(p.id) || [];
@@ -286,7 +319,8 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Bukti Pembayaran": bukti,
         "Total Tagihan": totalTagihan.toString(),
         "Kehadiran": primaryPCat?.hadir ? "Hadir" : "Belum",
-        "Koordinator": p.kontingen || p.name || "Anonim",
+        "Koordinator": p.koordinatorName || orderKoordinator,
+        "isFreeBypass": isFreeBypass,
       };
     });
 
@@ -295,7 +329,8 @@ registerRouter.post("/dashboard-data", async (c) => {
       statusTagihan: primaryStatus,
       buktiUrl: primaryBukti,
       total: totalTagihan,
-      koordinator: allOrderParts[0]?.kontingen || allOrderParts[0]?.name || "Anonim",
+      koordinator: orderKoordinator,
+      isFreeBypass,
       participants: participantsList,
     };
 

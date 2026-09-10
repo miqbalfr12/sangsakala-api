@@ -62,14 +62,18 @@ paymentsRouter.get("/pending", async (c) => {
 
       let slotsPeserta = 0;
       let slotsOfficial = 0;
+      let partPriceSum = 0;
       for (const pc of pCats) {
         const cat = catMap.get(pc.categoryId);
         const slug = cat?.slug?.toLowerCase() || "";
-        if (slug.includes("official") || slug.includes("pendamping")) {
+        const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
+        if (isOfficial) {
           slotsOfficial += 1;
         } else {
           slotsPeserta += 1;
         }
+        const price = cat?.price ?? (isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000);
+        partPriceSum += price;
       }
 
       const pesertaData = {
@@ -93,8 +97,8 @@ paymentsRouter.get("/pending", async (c) => {
       if (!targetMap[oid]) {
         targetMap[oid] = {
           orderId: oid,
-          tipe: slotsPeserta > 1 ? "Kolektif" : "Individu",
-          koordinator: part.kontingen || part.name,
+          tipe: part.registrationType || (slotsPeserta > 1 ? "Kolektif" : "Individu"),
+          koordinator: part.koordinatorName || part.kontingen || part.name || "Anonim",
           buktiUrl: bukti,
           total: 0,
           statusTagihan: status,
@@ -103,13 +107,31 @@ paymentsRouter.get("/pending", async (c) => {
           jumlahSlotsOfficial: 0,
           pesertaList: [],
           email: part.email || "-",
+          isFreeBypass: part.isFreeBypass || false,
         };
+      }
+
+      if (part.koordinatorName && (!targetMap[oid].koordinator || targetMap[oid].koordinator === "Anonim")) {
+        targetMap[oid].koordinator = part.koordinatorName;
+      }
+      if (part.isFreeBypass) {
+        targetMap[oid].isFreeBypass = true;
       }
 
       targetMap[oid].jumlahPeserta += 1;
       targetMap[oid].jumlahSlotsPeserta += slotsPeserta;
       targetMap[oid].jumlahSlotsOfficial += slotsOfficial;
       targetMap[oid].pesertaList.push(pesertaData);
+      targetMap[oid].total += partPriceSum;
+    }
+
+    // Tangani bypass gratis: total = 0
+    for (const map of [pendingOrdersMap, lunasOrdersMap, belumBayarMap]) {
+      for (const oid in map) {
+        if (map[oid].isFreeBypass) {
+          map[oid].total = 0;
+        }
+      }
     }
 
     return c.json({
@@ -214,7 +236,7 @@ paymentsRouter.post("/validate", async (c) => {
           "Order ID": part.orderId,
           "No kontak": part.whatsapp || "",
           "WhatsApp": part.whatsapp || "",
-          "Koordinator": part.kontingen || part.name,
+          "Koordinator": part.koordinatorName || part.kontingen || part.name,
           "Gelombang": pc.gelombangKual || 1,
           "Bantalan": pc.bantalanKual || 1,
           "Target": pc.targetKual || "A",
@@ -351,6 +373,13 @@ paymentsRouter.post("/upload-bukti", async (c) => {
           buktiUrl: saved.relativeUrl,
         })
         .where(eq(participantCategories.participantId, part.id));
+
+      if (koordinator && !part.koordinatorName) {
+        await db
+          .update(participants)
+          .set({ koordinatorName: koordinator })
+          .where(eq(participants.id, part.id));
+      }
     }
 
     // Enqueue dual-write sync ke GAS
@@ -375,3 +404,51 @@ paymentsRouter.post("/upload-bukti", async (c) => {
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
+
+// ==========================================
+// 5. POST /payments/free-bypass
+// Tombol Free / Bypass untuk Order ID tertentu (Total Tagihan jadi Rp 0)
+// ==========================================
+paymentsRouter.post("/free-bypass", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { orderId, isFree = true, pin } = body;
+
+    const authCheck = await verifyPanitiaAccess(c, "validasi", pin);
+    if (!authCheck.authorized) {
+      return c.json({ success: false, message: "Akses ditolak. PIN tidak valid." }, 401);
+    }
+
+    if (!orderId) {
+      return c.json({ success: false, message: "Order ID wajib diisi" }, 400);
+    }
+
+    const matchedParts = await db.query.participants.findMany({
+      where: eq(participants.orderId, orderId),
+    });
+
+    if (matchedParts.length === 0) {
+      return c.json({ success: false, message: `Order ID ${orderId} tidak ditemukan.` }, 404);
+    }
+
+    await db
+      .update(participants)
+      .set({
+        isFreeBypass: !!isFree,
+        totalPrice: isFree ? 0 : undefined,
+      })
+      .where(eq(participants.orderId, orderId));
+
+    return c.json({
+      success: true,
+      message: isFree
+        ? `Order ${orderId} berhasil di-bypass menjadi Free (Rp 0)!`
+        : `Order ${orderId} bypass dinonaktifkan.`,
+      isFreeBypass: !!isFree,
+    });
+  } catch (error: any) {
+    console.error("❌ [Free Bypass Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+

@@ -74,6 +74,9 @@ export const eventCategories = pgTable("event_categories", {
   maxBantalanAduan: integer("max_bantalan_aduan").notNull().default(50),
   targetPerBantalanAduan: integer("target_per_bantalan_aduan").notNull().default(2),
 
+  // Harga Kategori (Default 185.000, Official 65.000, Demo 10.000)
+  price: integer("price").notNull().default(185000),
+
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -97,6 +100,13 @@ export const participants = pgTable("participants", {
   gender: text("gender"), // L | P
   provinsi: text("provinsi"),
   kabupatenKota: text("kabupaten_kota"),
+
+  // Data Pendaftaran Kolektif & Transaksi
+  koordinatorName: text("koordinator_name"),
+  registrationType: text("registration_type").default("Individu"),
+  totalPrice: integer("total_price").default(0),
+  isFreeBypass: boolean("is_free_bypass").notNull().default(false),
+
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
