@@ -471,12 +471,16 @@ adminRouter.get("/category-sheet/:categoryId", async (c) => {
       ],
     });
 
-    // 2. Map data peserta lengkap
-    const allParts = await db.query.participants.findMany();
+    // 2. Map data peserta lengkap dan Urutan Pendaftaran Global (No. Urut Master)
+    const allParts = await db.query.participants.findMany({
+      orderBy: [asc(participants.createdAt)],
+    });
     const partMap = new Map<string, typeof allParts[0]>();
-    for (const p of allParts) {
+    const globalOrderMap = new Map<string, number>();
+    allParts.forEach((p, idx) => {
       partMap.set(p.id, p);
-    }
+      globalOrderMap.set(p.id, idx + 1);
+    });
 
     // 3. Ambil data rankings Kualifikasi & Eliminasi
     const categoryRankings = await db.query.rankings.findMany({
@@ -506,40 +510,94 @@ adminRouter.get("/category-sheet/:categoryId", async (c) => {
       scoresMap.set(sr.participantId, entry);
     }
 
-    // 5. Ambil data Aduan (Bagan)
+    // 5. Ambil data Aduan (Bagan) & Breakdown tiap babak (1/16, 1/8, 1/4, 1/2, Final/J3)
     const matches = await db.query.aduanMatches.findMany({
       where: eq(aduanMatches.categoryId, category.id),
+      orderBy: [asc(aduanMatches.matchNumber)],
     });
-    const aduanMap = new Map<string, { highestRound: string; result: string }>();
-    for (const m of matches) {
-      if (m.participantAId) {
-        const isWinner = m.winnerId === m.participantAId;
-        const cur = aduanMap.get(m.participantAId);
-        aduanMap.set(m.participantAId, {
-          highestRound: m.round,
-          result: isWinner ? (m.round.toLowerCase().includes("final") ? "Juara 1 🥇" : "Menang") : (cur?.result || "Kalah"),
-        });
-      }
-      if (m.participantBId) {
-        const isWinner = m.winnerId === m.participantBId;
-        const cur = aduanMap.get(m.participantBId);
-        aduanMap.set(m.participantBId, {
-          highestRound: m.round,
-          result: isWinner ? (m.round.toLowerCase().includes("final") ? "Juara 1 🥇" : "Menang") : (cur?.result || "Kalah"),
-        });
-      }
+
+    function getRoundKey(roundStr: string): "r16" | "r8" | "r4" | "r2" | "final" | "j3" | "other" {
+      const s = (roundStr || "").toLowerCase();
+      if (s.includes("1/16") || s.includes("32")) return "r16";
+      if (s.includes("1/8") || s.includes("16")) return "r8";
+      if (s.includes("1/4") || s.includes("quarter") || s.includes("qf") || s.includes("perempat")) return "r4";
+      if (s.includes("1/2") || s.includes("semi") || s.includes("sf")) return "r2";
+      if (s.includes("juara 3") || s.includes("bronze") || s.includes("j3") || s.includes("ketiga")) return "j3";
+      if (s.includes("final") || s.includes("emas") || s.includes("gold")) return "final";
+      return "other";
     }
 
-    // 6. Urutan pendaftaran asli di kategori ini (berdasarkan waktu daftar / createdAt)
-    const sortedByCreated = [...pCats].sort(
-      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-    );
-    const regOrderMap = new Map<string, number>();
-    sortedByCreated.forEach((pc, idx) => {
-      regOrderMap.set(pc.id, idx + 1);
-    });
+    interface ParticipantAduanInfo {
+      seed: number | null;
+      rounds: {
+        r16: string;
+        r8: string;
+        r4: string;
+        r2: string;
+        finalJ3: string;
+      };
+      highestRound: string;
+      result: string;
+    }
 
-    // 7. Susun baris spreadsheet
+    const aduanMap = new Map<string, ParticipantAduanInfo>();
+
+    for (const m of matches) {
+      const roundKey = getRoundKey(m.round);
+
+      const processParticipant = (pId: string, isA: boolean) => {
+        let info = aduanMap.get(pId);
+        if (!info) {
+          info = {
+            seed: null,
+            rounds: { r16: "-", r8: "-", r4: "-", r2: "-", finalJ3: "-" },
+            highestRound: m.round,
+            result: "-",
+          };
+          aduanMap.set(pId, info);
+        }
+
+        info.highestRound = m.round;
+
+        const myScore = isA ? m.scoreA : m.scoreB;
+        const oppScore = isA ? m.scoreB : m.scoreA;
+        const isWinner = m.winnerId === pId;
+
+        let statusText = "-";
+        if (m.status === "BYE") {
+          statusText = "BYE (Menang)";
+        } else if (m.status === "DONE" && myScore !== null && oppScore !== null) {
+          statusText = `${myScore}-${oppScore} (${isWinner ? "W" : "L"})`;
+        } else if (m.status === "DONE") {
+          statusText = isWinner ? "Menang" : "Kalah";
+        } else if (m.status === "ONGOING") {
+          statusText = myScore !== null ? `${myScore} (Tanding)` : "Tanding";
+        } else {
+          statusText = "Jadwal";
+        }
+
+        if (roundKey === "r16") info.rounds.r16 = statusText;
+        else if (roundKey === "r8") info.rounds.r8 = statusText;
+        else if (roundKey === "r4") info.rounds.r4 = statusText;
+        else if (roundKey === "r2") info.rounds.r2 = statusText;
+        else if (roundKey === "final") {
+          info.rounds.finalJ3 = `Final: ${statusText}`;
+          if (m.status === "DONE") {
+            info.result = isWinner ? "Juara 1 🥇 (Emas)" : "Juara 2 🥈 (Perak)";
+          }
+        } else if (roundKey === "j3") {
+          info.rounds.finalJ3 = `J3: ${statusText}`;
+          if (m.status === "DONE") {
+            info.result = isWinner ? "Juara 3 🥉 (Perunggu)" : "Peringkat 4";
+          }
+        }
+      };
+
+      if (m.participantAId) processParticipant(m.participantAId, true);
+      if (m.participantBId) processParticipant(m.participantBId, false);
+    }
+
+    // 6. Susun baris spreadsheet
     let lunasCount = 0;
     let hadirCount = 0;
 
@@ -554,7 +612,7 @@ adminRouter.get("/category-sheet/:categoryId", async (c) => {
 
       return {
         no: idx + 1,
-        regOrder: regOrderMap.get(pc.id) || (idx + 1),
+        regOrder: globalOrderMap.get(pc.participantId) || (idx + 1),
         registeredAt: pc.createdAt,
         pCatId: pc.id,
         participantId: pc.participantId,
@@ -595,6 +653,11 @@ adminRouter.get("/category-sheet/:categoryId", async (c) => {
         aduan: {
           isPass: pc.isPassAduan || false,
           seed: pc.seedAduan || null,
+          r16: pAduan?.rounds.r16 || "-",
+          r8: pAduan?.rounds.r8 || "-",
+          r4: pAduan?.rounds.r4 || "-",
+          r2: pAduan?.rounds.r2 || "-",
+          finalJ3: pAduan?.rounds.finalJ3 || "-",
           highestRound: pAduan?.highestRound || "-",
           result: pAduan?.result || "-",
         },
