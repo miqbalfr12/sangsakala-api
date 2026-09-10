@@ -380,3 +380,64 @@ scoresRouter.get("/rankings/:categoryId", async (c) => {
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
+
+// ==========================================
+// 6. GET /scores/stages
+// Mengembalikan status tab visibility untuk seluruh kategori
+// ==========================================
+scoresRouter.get("/stages", async (c) => {
+  try {
+    const list = await db
+      .select({
+        id: eventCategories.id,
+        slug: eventCategories.slug,
+        name: eventCategories.name,
+        showKualifikasi: eventCategories.showKualifikasi,
+        showEliminasi: eventCategories.showEliminasi,
+        showAduan: eventCategories.showAduan,
+      })
+      .from(eventCategories);
+
+    const stagesMap: Record<string, any> = {};
+    for (const item of list) {
+      stagesMap[item.slug] = item;
+    }
+
+    return c.json({ success: true, stages: stagesMap, list });
+  } catch (error: any) {
+    console.error("❌ [Get Stages Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 7. GET /scores/stages/:slug
+// Mengembalikan status tab visibility untuk satu kategori aktif
+// ==========================================
+scoresRouter.get("/stages/:slug", async (c) => {
+  try {
+    const slug = c.req.param("slug");
+    const category = await db.query.eventCategories.findFirst({
+      where: eq(eventCategories.slug, slug),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    return c.json({
+      success: true,
+      category: {
+        id: category.id,
+        slug: category.slug,
+        name: category.name,
+        showKualifikasi: category.showKualifikasi,
+        showEliminasi: category.showEliminasi,
+        showAduan: category.showAduan,
+      },
+    });
+  } catch (error: any) {
+    console.error("❌ [Get Category Stage Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});

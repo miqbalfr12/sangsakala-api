@@ -1,4 +1,4 @@
-﻿import {
+import {
   pgTable,
   uuid,
   text,
@@ -54,6 +54,12 @@ export const eventCategories = pgTable("event_categories", {
   quotaKualifikasi: integer("quota_kualifikasi"),
   quotaEliminasi: integer("quota_eliminasi").default(32),
   quotaAduan: integer("quota_aduan").default(16),
+
+  // Kontrol Visibilitas Tab / Stage Lock (Live Score Viewer)
+  showKualifikasi: boolean("show_kualifikasi").notNull().default(true),
+  showEliminasi: boolean("show_eliminasi").notNull().default(false),
+  showAduan: boolean("show_aduan").notNull().default(false),
+
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
