@@ -150,6 +150,9 @@ adminRouter.get("/participants", async (c) => {
         gender: p.gender || "-",
         provinsi: p.provinsi || "-",
         kabupatenKota: p.kabupatenKota || "-",
+        koordinatorName: p.koordinatorName || "-",
+        registrationType: p.registrationType || "Individu",
+        totalPrice: p.totalPrice || 0,
         primaryStatus: primary?.paymentStatus || "PENDING",
         primaryHadir: primary?.hadir || false,
         primaryGbt: primary?.gbtKualLabel || "-",
@@ -165,6 +168,7 @@ adminRouter.get("/participants", async (c) => {
           p.uniqueId.toLowerCase().includes(q) ||
           p.kontingen.toLowerCase().includes(q) ||
           p.orderId.toLowerCase().includes(q) ||
+          (p.koordinatorName && p.koordinatorName.toLowerCase().includes(q)) ||
           (p.provinsi && p.provinsi.toLowerCase().includes(q)) ||
           (p.kabupatenKota && p.kabupatenKota.toLowerCase().includes(q))
       );
