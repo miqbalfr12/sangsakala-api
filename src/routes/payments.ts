@@ -96,9 +96,17 @@ paymentsRouter.get("/pending", async (c) => {
 
       const orderKoord = part.koordinatorName || (part.registrationType === "Individu" ? part.name : "-");
 
+      let orderSeq = 999999;
+      for (const pc of pCats) {
+        if (pc.paymentSeq && pc.paymentSeq < orderSeq) {
+          orderSeq = pc.paymentSeq;
+        }
+      }
+
       if (!targetMap[oid]) {
         targetMap[oid] = {
           orderId: oid,
+          noUrut: orderSeq === 999999 ? null : orderSeq,
           tipe: part.registrationType || (slotsPeserta > 1 ? "Kolektif" : "Individu"),
           koordinator: orderKoord,
           buktiUrl: bukti,
@@ -111,6 +119,10 @@ paymentsRouter.get("/pending", async (c) => {
           email: part.email || "-",
           isFreeBypass: part.isFreeBypass || false,
         };
+      }
+
+      if (orderSeq !== 999999 && (!targetMap[oid].noUrut || orderSeq < targetMap[oid].noUrut)) {
+        targetMap[oid].noUrut = orderSeq;
       }
 
       if (part.koordinatorName && (!targetMap[oid].koordinator || targetMap[oid].koordinator === "-" || targetMap[oid].koordinator === "Anonim")) {
@@ -136,12 +148,28 @@ paymentsRouter.get("/pending", async (c) => {
       }
     }
 
+    // Urutkan daftar lunas berdasarkan No Urut (payment sequence)
+    const sortedLunas = Object.values(lunasOrdersMap).sort((a: any, b: any) => {
+      const seqA = a.noUrut ?? 999999;
+      const seqB = b.noUrut ?? 999999;
+      if (seqA !== seqB) return seqA - seqB;
+      return a.orderId.localeCompare(b.orderId);
+    });
+
+    const sortedPending = Object.values(pendingOrdersMap).sort((a: any, b: any) => {
+      return a.orderId.localeCompare(b.orderId);
+    });
+
+    const sortedBelumBayar = Object.values(belumBayarMap).sort((a: any, b: any) => {
+      return a.orderId.localeCompare(b.orderId);
+    });
+
     return c.json({
       success: true,
       data: {
-        pending: Object.values(pendingOrdersMap),
-        lunas: Object.values(lunasOrdersMap),
-        belumBayar: Object.values(belumBayarMap),
+        pending: sortedPending,
+        lunas: sortedLunas,
+        belumBayar: sortedBelumBayar,
       },
     });
   } catch (error: any) {
