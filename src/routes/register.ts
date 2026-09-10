@@ -107,22 +107,14 @@ registerRouter.post("/", async (c) => {
       });
     }
 
-    // Cek apakah pendaftaran merupakan kategori simulasi (demo-template)
-    const isSimulation = data.participants.some((p: any) =>
-      p.categoryIds?.some((c: string) => c.toLowerCase().includes("demo"))
-    );
-
-    if (!isSimulation) {
-      // Antrekan Dual-Write ke Google Sheets di Background via BullMQ
-      enqueueGasSync("registration", {
-        action: "registration",
-        spreadsheetId: MASTER_SPREADSHEET_ID,
-        isMaster: true,
-        ...data,
-      }).catch((err) => console.warn("⚠️ [Register] Enqueue GAS warning:", err));
-    } else {
-      console.log("🛡️ [Register Sandbox] Pendaftaran kategori simulasi disimpan di database lokal, TIDAK dikirim ke Google Sheets live (Aman).");
-    }
+    // Antrekan Dual-Write ke Google Sheets Master di Background via BullMQ (sebagai backup)
+    enqueueGasSync("registration", {
+      action: "registration",
+      type: "registration",
+      spreadsheetId: MASTER_SPREADSHEET_ID,
+      isMaster: true,
+      ...data,
+    }).catch((err) => console.warn("⚠️ [Register] Enqueue GAS warning:", err));
 
     return c.json({
       success: true,
@@ -198,4 +190,120 @@ registerRouter.post("/update-wilayah", async (c) => {
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
+
+// ==========================================
+// 3. POST /register/dashboard-data
+// Mengambil data dashboard untuk E-Ticket / Dashboard Peserta & Kolektif
+// ==========================================
+registerRouter.post("/dashboard-data", async (c) => {
+  try {
+    const { id } = await c.req.json().catch(() => ({}));
+    if (!id) {
+      return c.json({ success: false, message: "ID diperlukan" }, 400);
+    }
+
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    const whereClause = isUuid
+      ? or(eq(participants.id, id), eq(participants.uniqueId, id), eq(participants.orderId, id))
+      : or(eq(participants.uniqueId, id), eq(participants.orderId, id));
+
+    const targetParts = await db.query.participants.findMany({
+      where: whereClause,
+    });
+
+    if (targetParts.length === 0) {
+      return c.json({ success: false, message: "Data tidak ditemukan." }, 404);
+    }
+
+    // Jika id adalah uniqueId, cari semua peserta dalam orderId yang sama (agar kolektif utuh jika ada)
+    const orderId = targetParts[0].orderId;
+    let allOrderParts = targetParts;
+    if (orderId) {
+      allOrderParts = await db.query.participants.findMany({
+        where: eq(participants.orderId, orderId),
+      });
+    }
+
+    // Ambil seluruh kategori & relasi participantCategories
+    const allCats = await db.query.eventCategories.findMany();
+    const catMap = new Map<string, typeof allCats[0]>();
+    for (const cat of allCats) {
+      catMap.set(cat.id, cat);
+    }
+
+    const partIds = allOrderParts.map((p) => p.id);
+    const allPCats = await db.query.participantCategories.findMany();
+    const pCatByPart = new Map<string, typeof allPCats>();
+    for (const pc of allPCats) {
+      if (partIds.includes(pc.participantId)) {
+        const list = pCatByPart.get(pc.participantId) || [];
+        list.push(pc);
+        pCatByPart.set(pc.participantId, list);
+      }
+    }
+
+    let primaryStatus = "PENDING";
+    let primaryBukti = "";
+    let totalTagihan = 0;
+
+    const participantsList = allOrderParts.map((p) => {
+      const pCats = pCatByPart.get(p.id) || [];
+      const primaryPCat = pCats[0];
+      const status = (primaryPCat?.paymentStatus || "PENDING").toUpperCase();
+      const bukti = primaryPCat?.buktiUrl || "";
+
+      if (status !== "PENDING" && primaryStatus === "PENDING") {
+        primaryStatus = status;
+      }
+      if (bukti && !primaryBukti) {
+        primaryBukti = bukti;
+      }
+
+      const catNames = pCats
+        .map((pc) => catMap.get(pc.categoryId)?.name || "Kategori")
+        .join(", ");
+
+      return {
+        "Order ID": p.orderId || "-",
+        "ID Peserta": p.uniqueId || "-",
+        "Nama Atlet": p.name || "-",
+        "Name": p.name || "-",
+        "Nama Peserta": p.name || "-",
+        "Kategori": catNames || "-",
+        "Klub": p.kontingen || "-",
+        "Kontingen": p.kontingen || "-",
+        "Asal Kontingen": p.kontingen || "-",
+        "Asal Sekolah": p.asalSekolah || "-",
+        "WhatsApp": p.whatsapp || "-",
+        "No kontak": p.whatsapp || "-",
+        "Email": p.email || "-",
+        "Email Address": p.email || "-",
+        "Jenis Kelamin": p.gender || "-",
+        "Tanggal lahir": p.birthDate || "-",
+        "Provinsi": p.provinsi || "-",
+        "Kabupaten/Kota": p.kabupatenKota || "-",
+        "Status Tagihan": status,
+        "Bukti Pembayaran": bukti,
+        "Total Tagihan": totalTagihan.toString(),
+        "Kehadiran": primaryPCat?.hadir ? "Hadir" : "Belum",
+        "Koordinator": p.kontingen || p.name || "Anonim",
+      };
+    });
+
+    const payload = {
+      orderId: allOrderParts[0]?.orderId || id,
+      statusTagihan: primaryStatus,
+      buktiUrl: primaryBukti,
+      total: totalTagihan,
+      koordinator: allOrderParts[0]?.kontingen || allOrderParts[0]?.name || "Anonim",
+      participants: participantsList,
+    };
+
+    return c.json({ success: true, data: payload });
+  } catch (error: any) {
+    console.error("❌ [Dashboard Data Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
 
