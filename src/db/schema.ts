@@ -1,0 +1,288 @@
+﻿import {
+  pgTable,
+  uuid,
+  text,
+  integer,
+  boolean,
+  timestamp,
+  jsonb,
+  date,
+} from "drizzle-orm/pg-core";
+
+// ==========================================
+// 1. EVENTS (Multi-Event)
+// ==========================================
+export const events = pgTable("events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  slug: text("slug").notNull().unique(), // "indonesia-horsebow-competition-2026"
+  name: text("name").notNull(),
+  dateStart: date("date_start"),
+  dateEnd: date("date_end"),
+  venue: text("venue"),
+  status: text("status").notNull().default("active"), // draft | active | finished | archived
+  config: jsonb("config"), // rekening, kontak admin, dll
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 2. EVENT CATEGORIES (Kategori per Event)
+// ==========================================
+export const eventCategories = pgTable("event_categories", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventId: uuid("event_id")
+    .references(() => events.id, { onDelete: "cascade" })
+    .notNull(),
+  slug: text("slug").notNull(), // "u9-pa", "dewasa-pi"
+  name: text("name").notNull(), // "U9 Putra", "Dewasa Putri"
+  spreadsheetId: text("spreadsheet_id"), // GAS category spreadsheet ID (fallback)
+
+  // Konfigurasi Lapangan (G-BT)
+  startGelombang: integer("start_gelombang").notNull().default(1),
+  startBantalan: integer("start_bantalan").notNull().default(1),
+  maxBantalan: integer("max_bantalan").notNull().default(10),
+  targetPerBantalan: integer("target_per_bantalan").notNull().default(3), // A, B, C
+
+  // Konfigurasi Format Pertandingan
+  arrowKualifikasi: integer("arrow_kualifikasi").notNull().default(6),
+  arrowEliminasi: integer("arrow_eliminasi").notNull().default(6),
+  arrowAduan: integer("arrow_aduan").notNull().default(3),
+  rambahanKualifikasi: integer("rambahan_kualifikasi").notNull().default(6),
+  rambahanEliminasi: integer("rambahan_eliminasi").notNull().default(6),
+  rambahanAduan: integer("rambahan_aduan").notNull().default(5),
+
+  // Kuota Kelolosan
+  quotaKualifikasi: integer("quota_kualifikasi"),
+  quotaEliminasi: integer("quota_eliminasi").default(32),
+  quotaAduan: integer("quota_aduan").default(16),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 3. PARTICIPANTS (Biodata Atlet)
+// ==========================================
+export const participants = pgTable("participants", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  uniqueId: text("unique_id").notNull().unique(), // "P-BAEELZ"
+  eventId: uuid("event_id")
+    .references(() => events.id, { onDelete: "cascade" })
+    .notNull(),
+  orderId: text("order_id").notNull(),
+  name: text("name").notNull(),
+  email: text("email"),
+  whatsapp: text("whatsapp"),
+  kontingen: text("kontingen"),
+  asalSekolah: text("asal_sekolah"),
+  birthDate: date("birth_date"),
+  ageAtEvent: integer("age_at_event"),
+  gender: text("gender"), // L | P
+  provinsi: text("provinsi"),
+  kabupatenKota: text("kabupaten_kota"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 4. PARTICIPANT CATEGORIES (Relasi Multi-Kategori)
+// ==========================================
+export const participantCategories = pgTable("participant_categories", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  participantId: uuid("participant_id")
+    .references(() => participants.id, { onDelete: "cascade" })
+    .notNull(),
+  categoryId: uuid("category_id")
+    .references(() => eventCategories.id, { onDelete: "cascade" })
+    .notNull(),
+
+  // Pembayaran & Kehadiran
+  paymentStatus: text("payment_status").notNull().default("PENDING"), // PENDING | MENUNGGU_VALIDASI | LUNAS | DITOLAK | REVISI_BUKTI
+  paymentSeq: integer("payment_seq"), // Nomor urut lunas
+  paymentVerifiedAt: timestamp("payment_verified_at", { withTimezone: true }),
+  buktiUrl: text("bukti_url"),
+  hadir: boolean("hadir").notNull().default(false),
+  fotoAbsenUrl: text("foto_absen_url"),
+
+  // Posisi Lapangan (G-BT Kualifikasi)
+  gelombangKual: integer("gelombang_kual"),
+  bantalanKual: integer("bantalan_kual"),
+  targetKual: text("target_kual"), // "A", "B", "C"
+  gbtKualLabel: text("gbt_kual_label"), // "1-1A"
+  isGbtKualManual: boolean("is_gbt_kual_manual").default(false),
+
+  // Posisi Lapangan (G-BT Eliminasi)
+  isPassEliminasi: boolean("is_pass_eliminasi").default(false),
+  gelombangElim: integer("gelombang_elim"),
+  bantalanElim: integer("bantalan_elim"),
+  targetElim: text("target_elim"),
+  gbtElimLabel: text("gbt_elim_label"),
+  isGbtElimManual: boolean("is_gbt_elim_manual").default(false),
+
+  // Aduan
+  isPassAduan: boolean("is_pass_aduan").default(false),
+  seedAduan: integer("seed_aduan"),
+
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 5. PANITIA USERS (Akun & PIN)
+// ==========================================
+export const panitiaUsers = pgTable("panitia_users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventId: uuid("event_id").references(() => events.id, { onDelete: "cascade" }), // null = global admin
+  name: text("name").notNull(),
+  pinHash: text("pin_hash").notNull(), // bcrypt
+  role: text("role").notNull(), // master | runner | data-entry | absen | validasi
+  status: text("status").notNull().default("active"), // active | inactive
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 6. SCORE QUEUE (Antrean dari Runner)
+// ==========================================
+export const scoreQueue = pgTable("score_queue", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventId: uuid("event_id")
+    .references(() => events.id, { onDelete: "cascade" })
+    .notNull(),
+  participantId: uuid("participant_id")
+    .references(() => participants.id, { onDelete: "cascade" })
+    .notNull(),
+  participantName: text("participant_name").notNull(),
+  categoryId: uuid("category_id")
+    .references(() => eventCategories.id, { onDelete: "cascade" })
+    .notNull(),
+  tahapan: text("tahapan").notNull(), // "KUALIFIKASI - Rambahan 1"
+  arrowCount: integer("arrow_count").notNull().default(6),
+  photoUrl: text("photo_url"),
+  localPhotoPath: text("local_photo_path"),
+  fileName: text("file_name"),
+  runnerName: text("runner_name").notNull(),
+  dataEntryName: text("data_entry_name"),
+  status: text("status").notNull().default("PENDING"), // PENDING | DONE
+  scores: text("scores").array(), // ["X", "9", "8", "7", "6", "M"]
+  jml5: integer("jml5").default(0),
+  jml6: integer("jml6").default(0),
+  jmlPlus: integer("jml_plus").default(0),
+  totalRambahan: integer("total_rambahan").default(0),
+  gasSynced: boolean("gas_synced").default(false),
+  gasSyncError: text("gas_sync_error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+});
+
+// ==========================================
+// 7. SCORE RECORDS (Arsip Skor per Rambahan)
+// ==========================================
+export const scoreRecords = pgTable("score_records", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  participantId: uuid("participant_id")
+    .references(() => participants.id, { onDelete: "cascade" })
+    .notNull(),
+  eventId: uuid("event_id")
+    .references(() => events.id, { onDelete: "cascade" })
+    .notNull(),
+  categoryId: uuid("category_id")
+    .references(() => eventCategories.id, { onDelete: "cascade" })
+    .notNull(),
+  tahap: text("tahap").notNull(), // KUALIFIKASI | ELIMINASI
+  rambahanNumber: integer("rambahan_number").notNull(),
+  scores: integer("scores").array().notNull(), // [10, 9, 8, 7, 6, 0] (X=10, M=0)
+  total: integer("total").notNull(),
+  jml5: integer("jml5").default(0),
+  jml6: integer("jml6").default(0),
+  jmlPlus: integer("jml_plus").default(0),
+  photoUrl: text("photo_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 8. RANKINGS (Klasemen Otomatis)
+// ==========================================
+export const rankings = pgTable("rankings", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventId: uuid("event_id")
+    .references(() => events.id, { onDelete: "cascade" })
+    .notNull(),
+  categoryId: uuid("category_id")
+    .references(() => eventCategories.id, { onDelete: "cascade" })
+    .notNull(),
+  participantId: uuid("participant_id")
+    .references(() => participants.id, { onDelete: "cascade" })
+    .notNull(),
+  tahap: text("tahap").notNull(), // KUALIFIKASI | ELIMINASI
+  totalSkor: integer("total_skor").notNull().default(0),
+  jmlPlus: integer("jml_plus").notNull().default(0),
+  jml6: integer("jml6").notNull().default(0),
+  jml5: integer("jml5").notNull().default(0),
+  rank: integer("rank").notNull(),
+  needsShootoff: boolean("needs_shootoff").default(false),
+  calculatedAt: timestamp("calculated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 9. ADUAN MATCHES (Bagan Pertandingan)
+// ==========================================
+export const aduanMatches = pgTable("aduan_matches", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventId: uuid("event_id")
+    .references(() => events.id, { onDelete: "cascade" })
+    .notNull(),
+  categoryId: uuid("category_id")
+    .references(() => eventCategories.id, { onDelete: "cascade" })
+    .notNull(),
+  round: text("round").notNull(), // "Babak 1/16", "Quarter Final", dll
+  matchNumber: integer("match_number").notNull(),
+  slotLabel: text("slot_label"), // "1-1A vs 1-1B"
+  participantAId: uuid("participant_a_id").references(() => participants.id),
+  participantBId: uuid("participant_b_id").references(() => participants.id),
+  scoreA: integer("score_a"),
+  scoreB: integer("score_b"),
+  winnerId: uuid("winner_id").references(() => participants.id),
+  status: text("status").notNull().default("PENDING"), // PENDING | ONGOING | DONE | BYE
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 10. GENERATED DOCUMENTS (Arsip PDF)
+// ==========================================
+export const generatedDocuments = pgTable("generated_documents", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventId: uuid("event_id")
+    .references(() => events.id, { onDelete: "cascade" })
+    .notNull(),
+  categoryId: uuid("category_id").references(() => eventCategories.id),
+  type: text("type").notNull(), // scoring_sheet | sertifikat | etiket
+  tahap: text("tahap"), // KUALIFIKASI | ELIMINASI | ADUAN
+  filterValue: text("filter_value"), // gelombang "1", babak "1/8"
+  filePath: text("file_path"),
+  driveUrl: text("drive_url"),
+  generatedBy: text("generated_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 11. GAS SYNC LOG (Sinkronisasi Backup Google)
+// ==========================================
+export const gasSyncLog = pgTable("gas_sync_log", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  action: text("action").notNull(), // "runner-upload" | "input-score" | "absen" | "validate-payment"
+  payload: jsonb("payload").notNull(),
+  status: text("status").notNull().default("PENDING"), // PENDING | DONE | FAILED
+  retryCount: integer("retry_count").notNull().default(0),
+  errorMsg: text("error_msg"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  lastTried: timestamp("last_tried", { withTimezone: true }),
+});
+
+// ==========================================
+// 12. ACTIVITY LOGS (Audit Trail Panitia)
+// ==========================================
+export const activityLogs = pgTable("activity_logs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventId: uuid("event_id").references(() => events.id),
+  userId: uuid("user_id").references(() => panitiaUsers.id),
+  userName: text("user_name"),
+  action: text("action").notNull(), // "login", "edit_name", "validate_payment", dll
+  detail: jsonb("detail"),
+  ipAddress: text("ip_address"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});

@@ -1,0 +1,377 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { db } from "../db";
+import {
+  events,
+  eventCategories,
+  participants,
+  scoreQueue,
+  scoreRecords,
+  rankings,
+  panitiaUsers,
+} from "../db/schema";
+import { calculateRambahanScores } from "../lib/scoring";
+import { enqueueGasSync } from "../workers/gas-sync.worker";
+import { verifyAccessToken } from "../lib/jwt";
+import bcrypt from "bcryptjs";
+import { eq, and, sql, desc } from "drizzle-orm";
+
+export const scoresRouter = new Hono();
+
+const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
+const EVENT_SLUG = "indonesia-horsebow-competition-2026";
+
+// Schema Input Skor
+const inputScoreSchema = z.object({
+  pin: z.string().optional(),
+  queueId: z.string().optional(),
+  dataEntryName: z.string().default("Data-Entry"),
+  idPeserta: z.string().min(1, "ID Peserta wajib diisi"),
+  kategori: z.string().min(1, "Kategori wajib diisi"),
+  tahapan: z.string().min(1, "Tahapan wajib diisi"),
+  rambahan: z.coerce.number().min(1, "Nomor rambahan wajib diisi"),
+  scores: z.array(z.string()).min(1, "Skor anak panah wajib diisi"),
+  photoUrl: z.string().optional(),
+  queueRowIndex: z.any().optional(),
+});
+
+// Helper Verifikasi Akses Data-Entry
+async function verifyDataEntryAccess(c: any, pin?: string): Promise<{ authorized: boolean; name: string }> {
+  const authHeader = c.req.header("Authorization");
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    const token = authHeader.substring(7);
+    const user = verifyAccessToken(token);
+    if (user && (user.role === "data-entry" || user.role === "master" || user.role === "admin")) {
+      return { authorized: true, name: user.name };
+    }
+  }
+
+  if (!pin) return { authorized: false, name: "" };
+
+  const MASTER_PIN = process.env.MASTER_PIN || "082026";
+  if (pin === MASTER_PIN || pin === process.env.PIN_DATA_ENTRY || pin === "456456") {
+    return { authorized: true, name: "Petugas Data-Entry" };
+  }
+
+  const panitiaList = await db.query.panitiaUsers.findMany({
+    where: eq(panitiaUsers.status, "active"),
+  });
+
+  for (const p of panitiaList) {
+    if (p.role === "data-entry" || p.role === "master" || p.role === "admin") {
+      const isMatch = await bcrypt.compare(pin, p.pinHash);
+      if (isMatch) return { authorized: true, name: p.name };
+    }
+  }
+
+  return { authorized: false, name: "" };
+}
+
+// 1. POST /scores/input (Data-Entry Submit Skor Rambahan)
+scoresRouter.post("/input", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const parseResult = inputScoreSchema.safeParse(body);
+
+    if (!parseResult.success) {
+      return c.json(
+        { success: false, message: "Validasi gagal", errors: parseResult.error.format() },
+        400
+      );
+    }
+
+    const data = parseResult.data;
+
+    // Verifikasi Akses
+    const authCheck = await verifyDataEntryAccess(c, data.pin);
+    if (!authCheck.authorized) {
+      return c.json({ success: false, message: "Akses ditolak: PIN Data-Entry tidak valid" }, 401);
+    }
+    const finalDataEntryName = data.dataEntryName || authCheck.name || "Data-Entry";
+
+    // Hitung Nilai Skor Rambahan & FESPATI Tie-Breakers
+    const calc = calculateRambahanScores(data.scores);
+
+    // Cari Event & Kategori
+    const event = await db.query.events.findFirst({
+      where: eq(events.slug, EVENT_SLUG),
+    });
+    if (!event) {
+      return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 500);
+    }
+
+    const katSlug = data.kategori.toLowerCase().trim();
+    let category = await db.query.eventCategories.findFirst({
+      where: and(eq(eventCategories.eventId, event.id), eq(eventCategories.slug, katSlug)),
+    });
+    if (!category) {
+      category = await db.query.eventCategories.findFirst({
+        where: and(eq(eventCategories.eventId, event.id), eq(eventCategories.name, data.kategori)),
+      });
+    }
+    if (!category) {
+      return c.json({ success: false, message: `Kategori "${data.kategori}" tidak ditemukan` }, 404);
+    }
+
+    // Cari Peserta
+    let participant = await db.query.participants.findFirst({
+      where: eq(participants.uniqueId, data.idPeserta),
+    });
+    if (!participant) {
+      return c.json({ success: false, message: `Peserta "${data.idPeserta}" tidak ditemukan` }, 404);
+    }
+
+    // Tentukan Tahap (KUALIFIKASI / ELIMINASI)
+    const upperTahap = data.tahapan.toUpperCase();
+    const tahap = upperTahap.includes("ELIM") ? "ELIMINASI" : "KUALIFIKASI";
+
+    // 1. Simpan ke Tabel score_records (Arsip Nilai per Rambahan)
+    await db.insert(scoreRecords).values({
+      participantId: participant.id,
+      eventId: event.id,
+      categoryId: category.id,
+      tahap,
+      rambahanNumber: data.rambahan,
+      scores: calc.numericScores,
+      total: calc.total,
+      jml5: calc.jml5,
+      jml6: calc.jml6,
+      jmlPlus: calc.jmlPlus,
+      photoUrl: data.photoUrl,
+    });
+
+    // 2. Update Status di Tabel score_queue (Menjadi DONE)
+    if (data.queueId) {
+      await db
+        .update(scoreQueue)
+        .set({
+          status: "DONE",
+          dataEntryName: finalDataEntryName,
+          scores: data.scores,
+          totalRambahan: calc.total,
+          jmlPlus: calc.jmlPlus,
+          jml6: calc.jml6,
+          jml5: calc.jml5,
+          completedAt: new Date(),
+        })
+        .where(eq(scoreQueue.id, data.queueId));
+    } else {
+      // Cari antrean yang cocok jika queueId tidak dikirim
+      const matchingQueue = await db.query.scoreQueue.findFirst({
+        where: and(
+          eq(scoreQueue.participantId, participant.id),
+          eq(scoreQueue.tahapan, data.tahapan),
+          eq(scoreQueue.status, "PENDING")
+        ),
+      });
+      if (matchingQueue) {
+        await db
+          .update(scoreQueue)
+          .set({
+            status: "DONE",
+            dataEntryName: finalDataEntryName,
+            scores: data.scores,
+            totalRambahan: calc.total,
+            jmlPlus: calc.jmlPlus,
+            jml6: calc.jml6,
+            jml5: calc.jml5,
+            completedAt: new Date(),
+          })
+          .where(eq(scoreQueue.id, matchingQueue.id));
+      }
+    }
+
+    // 3. Update / Recalculate Klasemen (Rankings) untuk Kategori Ini
+    await updateCategoryRankings(event.id, category.id, tahap, category.quotaEliminasi || 32);
+
+    // 4. Antrekan Dual-Write ke Google Sheets (Background)
+    enqueueGasSync("input-score", {
+      action: "input-score",
+      isMaster: true,
+      spreadsheetId: MASTER_SPREADSHEET_ID,
+      dataEntryName: finalDataEntryName,
+      queueRowIndex: data.queueRowIndex,
+      idPeserta: data.idPeserta,
+      kategori: data.kategori,
+      tahapan: data.tahapan,
+      rambahan: data.rambahan,
+      scores: data.scores,
+      photoUrl: data.photoUrl,
+    }).catch((err) => console.warn("⚠️ [Score] Enqueue GAS error:", err));
+
+    // Beritahu Socket Server untuk pre-warm & refresh cache livescore
+    const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
+    fetch(`${socketUrl}/clear-cache`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kategori: data.kategori }),
+    }).catch(() => {});
+
+    return c.json({
+      success: true,
+      message: "Skor berhasil disimpan dan klasemen diperbarui",
+      totalRambahan: calc.total,
+      rincian: {
+        total: calc.total,
+        jmlPlus: calc.jmlPlus,
+        jml6: calc.jml6,
+        jml5: calc.jml5,
+      },
+    });
+  } catch (error: any) {
+    console.error("❌ [Score Input Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
+// Helper Fungsi Kalkulasi Ulang Klasemen (Hirarki FESPATI)
+async function updateCategoryRankings(eventId: string, categoryId: string, tahap: string, cutoffQuota: number) {
+  // Ambil total agregat per peserta
+  const records = await db
+    .select({
+      participantId: scoreRecords.participantId,
+      totalSkor: sql<number>`SUM(${scoreRecords.total})::int`,
+      totalPlus: sql<number>`SUM(${scoreRecords.jmlPlus})::int`,
+      total6: sql<number>`SUM(${scoreRecords.jml6})::int`,
+      total5: sql<number>`SUM(${scoreRecords.jml5})::int`,
+    })
+    .from(scoreRecords)
+    .where(
+      and(
+        eq(scoreRecords.eventId, eventId),
+        eq(scoreRecords.categoryId, categoryId),
+        eq(scoreRecords.tahap, tahap)
+      )
+    )
+    .groupBy(scoreRecords.participantId)
+    .orderBy(
+      desc(sql`SUM(${scoreRecords.total})`),
+      desc(sql`SUM(${scoreRecords.jmlPlus})`),
+      desc(sql`SUM(${scoreRecords.jml6})`),
+      desc(sql`SUM(${scoreRecords.jml5})`)
+    );
+
+  // Bersihkan ranking lama tahap ini
+  await db
+    .delete(rankings)
+    .where(
+      and(
+        eq(rankings.eventId, eventId),
+        eq(rankings.categoryId, categoryId),
+        eq(rankings.tahap, tahap)
+      )
+    );
+
+  // Simpan ranking baru berurutan
+  let currentRank = 1;
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i];
+    const prev = i > 0 ? records[i - 1] : null;
+    const next = i < records.length - 1 ? records[i + 1] : null;
+
+    // Cek apakah seri persis dengan tetangga
+    const isTiedWithPrev =
+      prev &&
+      prev.totalSkor === r.totalSkor &&
+      prev.totalPlus === r.totalPlus &&
+      prev.total6 === r.total6 &&
+      prev.total5 === r.total5;
+
+    const isTiedWithNext =
+      next &&
+      next.totalSkor === r.totalSkor &&
+      next.totalPlus === r.totalPlus &&
+      next.total6 === r.total6 &&
+      next.total5 === r.total5;
+
+    // Perlu Shoot-Off jika seri di batas cutoff kuota lolos (misal ranking 32 & 33)
+    const needsShootoff =
+      (isTiedWithPrev || isTiedWithNext) &&
+      (currentRank === cutoffQuota || currentRank === cutoffQuota + 1 || currentRank <= 3);
+
+    await db.insert(rankings).values({
+      eventId,
+      categoryId,
+      participantId: r.participantId,
+      tahap,
+      totalSkor: r.totalSkor,
+      jmlPlus: r.totalPlus,
+      jml6: r.total6,
+      jml5: r.total5,
+      rank: currentRank,
+      needsShootoff: Boolean(needsShootoff),
+    });
+
+    currentRank++;
+  }
+}
+
+// 2. GET /scores/rankings/:categoryId (Lihat Klasemen Resmi)
+scoresRouter.get("/rankings/:categoryId", async (c) => {
+  try {
+    const categoryId = c.req.param("categoryId");
+    const tahap = c.req.query("tahap") || "KUALIFIKASI";
+
+    // Cari kategori berdasarkan UUID atau slug
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categoryId);
+    let category;
+    if (isUuid) {
+      category = await db.query.eventCategories.findFirst({
+        where: eq(eventCategories.id, categoryId),
+      });
+    } else {
+      category = await db.query.eventCategories.findFirst({
+        where: eq(eventCategories.slug, categoryId),
+      });
+    }
+
+    if (!category) {
+      return c.json({ success: false, message: `Kategori "${categoryId}" tidak ditemukan` }, 404);
+    }
+
+    const rankList = await db.query.rankings.findMany({
+      where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, tahap)),
+      orderBy: [rankings.rank],
+    });
+
+    // Ambil detail nama & kontingen peserta
+    const pIds = rankList.map((r) => r.participantId);
+    const pList = await db.query.participants.findMany();
+    const pMap = new Map<string, typeof pList[0]>();
+    for (const p of pList) {
+      pMap.set(p.id, p);
+    }
+
+    const result = rankList.map((r) => {
+      const p = pMap.get(r.participantId);
+      return {
+        rank: r.rank,
+        participantId: r.participantId,
+        uniqueId: p ? p.uniqueId : "-",
+        nama: p ? p.name : "Peserta",
+        kontingen: p ? p.kontingen || p.asalSekolah || "-" : "-",
+        totalSkor: r.totalSkor,
+        jmlPlus: r.jmlPlus,
+        jml6: r.jml6,
+        jml5: r.jml5,
+        needsShootoff: r.needsShootoff,
+      };
+    });
+
+    return c.json({
+      success: true,
+      category: {
+        id: category.id,
+        name: category.name,
+        slug: category.slug,
+        quotaEliminasi: category.quotaEliminasi,
+      },
+      tahap,
+      count: result.length,
+      rankings: result,
+    });
+  } catch (error: any) {
+    console.error("❌ [Rankings Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});

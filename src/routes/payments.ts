@@ -1,0 +1,369 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { db } from "../db";
+import {
+  participants,
+  participantCategories,
+  eventCategories,
+} from "../db/schema";
+import { autoPackCategoryGBT } from "../lib/gbt";
+import { saveBase64File } from "../lib/storage";
+import { enqueueGasSync } from "../workers/gas-sync.worker";
+import { verifyPanitiaAccess } from "../lib/auth-helper";
+import { eq, and, sql } from "drizzle-orm";
+
+export const paymentsRouter = new Hono();
+
+const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
+
+// ==========================================
+// 1. GET /payments/pending
+// Mengambil daftar order: pending, lunas, belum bayar
+// ==========================================
+paymentsRouter.get("/pending", async (c) => {
+  try {
+    const authCheck = await verifyPanitiaAccess(c, "validasi");
+    if (!authCheck.authorized) {
+      return c.json({ success: false, message: "Akses ditolak. PIN/Token tidak valid." }, 401);
+    }
+
+    // Ambil data peserta beserta kategori dan status bayar
+    const allParticipants = await db.query.participants.findMany();
+    const allPCats = await db.query.participantCategories.findMany();
+    const allCats = await db.query.eventCategories.findMany();
+
+    const catMap = new Map<string, typeof allCats[0]>();
+    for (const cat of allCats) {
+      catMap.set(cat.id, cat);
+    }
+
+    // Kelompokkan pCat berdasarkan participantId
+    const pCatByParticipant = new Map<string, typeof allPCats>();
+    for (const pc of allPCats) {
+      const list = pCatByParticipant.get(pc.participantId) || [];
+      list.push(pc);
+      pCatByParticipant.set(pc.participantId, list);
+    }
+
+    const pendingOrdersMap: Record<string, any> = {};
+    const lunasOrdersMap: Record<string, any> = {};
+    const belumBayarMap: Record<string, any> = {};
+
+    for (const part of allParticipants) {
+      const pCats = pCatByParticipant.get(part.id) || [];
+      const primaryPCat = pCats[0];
+      const status = (primaryPCat?.paymentStatus || "PENDING").toUpperCase();
+      const bukti = primaryPCat?.buktiUrl || "";
+      const oid = part.orderId;
+
+      const categoryNames = pCats
+        .map((pc) => catMap.get(pc.categoryId)?.name || "Kategori")
+        .join(", ");
+
+      let slotsPeserta = 0;
+      let slotsOfficial = 0;
+      for (const pc of pCats) {
+        const cat = catMap.get(pc.categoryId);
+        const slug = cat?.slug?.toLowerCase() || "";
+        if (slug.includes("official") || slug.includes("pendamping")) {
+          slotsOfficial += 1;
+        } else {
+          slotsPeserta += 1;
+        }
+      }
+
+      const pesertaData = {
+        id: part.uniqueId,
+        nama: part.name,
+        kategori: categoryNames,
+        noKontak: part.whatsapp || "-",
+        kontingen: part.kontingen || "-",
+        sekolah: part.asalSekolah || "-",
+        slotsPeserta,
+        slotsOfficial,
+      };
+
+      const targetMap =
+        status === "LUNAS"
+          ? lunasOrdersMap
+          : bukti || status === "MENUNGGU_VALIDASI"
+          ? pendingOrdersMap
+          : belumBayarMap;
+
+      if (!targetMap[oid]) {
+        targetMap[oid] = {
+          orderId: oid,
+          tipe: slotsPeserta > 1 ? "Kolektif" : "Individu",
+          koordinator: part.kontingen || part.name,
+          buktiUrl: bukti,
+          total: 0,
+          statusTagihan: status,
+          jumlahPeserta: 0,
+          jumlahSlotsPeserta: 0,
+          jumlahSlotsOfficial: 0,
+          pesertaList: [],
+          email: part.email || "-",
+        };
+      }
+
+      targetMap[oid].jumlahPeserta += 1;
+      targetMap[oid].jumlahSlotsPeserta += slotsPeserta;
+      targetMap[oid].jumlahSlotsOfficial += slotsOfficial;
+      targetMap[oid].pesertaList.push(pesertaData);
+    }
+
+    return c.json({
+      success: true,
+      data: {
+        pending: Object.values(pendingOrdersMap),
+        lunas: Object.values(lunasOrdersMap),
+        belumBayar: Object.values(belumBayarMap),
+      },
+    });
+  } catch (error: any) {
+    console.error("❌ [Payments Pending Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
+// ==========================================
+// 2. POST /payments/validate
+// Validasi status LUNAS + Auto-Pack G-BT + Enqueue GAS Sync
+// ==========================================
+paymentsRouter.post("/validate", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { orderId, isResend, pin } = body;
+
+    const authCheck = await verifyPanitiaAccess(c, "validasi", pin);
+    if (!authCheck.authorized) {
+      return c.json({ success: false, message: "Akses ditolak. PIN tidak valid." }, 401);
+    }
+
+    if (!orderId) {
+      return c.json({ success: false, message: "Order ID harus diisi." }, 400);
+    }
+
+    // 1. Cari semua peserta dengan Order ID ini
+    const affectedParticipants = await db.query.participants.findMany({
+      where: eq(participants.orderId, orderId),
+    });
+
+    if (affectedParticipants.length === 0) {
+      return c.json({ success: false, message: "Tidak ada peserta ditemukan untuk Order ID ini." }, 404);
+    }
+
+    // 2. Cari sequence pembayaran tertinggi saat ini
+    const maxSeqRes = await db
+      .select({ maxSeq: sql<number>`COALESCE(MAX(${participantCategories.paymentSeq}), 0)` })
+      .from(participantCategories)
+      .where(eq(participantCategories.paymentStatus, "LUNAS"));
+    let currentSeq = maxSeqRes[0]?.maxSeq || 0;
+
+    // 3. Update status pembayaran menjadi LUNAS untuk semua peserta dalam order ini
+    const affectedCategoryIds = new Set<string>();
+
+    for (const part of affectedParticipants) {
+      const pCats = await db.query.participantCategories.findMany({
+        where: eq(participantCategories.participantId, part.id),
+      });
+
+      for (const pc of pCats) {
+        affectedCategoryIds.add(pc.categoryId);
+        const assignedSeq = pc.paymentSeq || ++currentSeq;
+
+        await db
+          .update(participantCategories)
+          .set({
+            paymentStatus: "LUNAS",
+            paymentSeq: assignedSeq,
+            paymentVerifiedAt: new Date(),
+          })
+          .where(eq(participantCategories.id, pc.id));
+      }
+    }
+
+    // 4. Auto-Pack G-BT untuk seluruh kategori yang terpengaruh
+    for (const catId of affectedCategoryIds) {
+      await autoPackCategoryGBT(catId);
+    }
+
+    // 5. Query ulang data peserta yang telah terupdate lengkap dengan label G-BT baru
+    const allCats = await db.query.eventCategories.findMany();
+    const catMap = new Map<string, typeof allCats[0]>();
+    for (const cat of allCats) {
+      catMap.set(cat.id, cat);
+    }
+
+    const participantsPayload: any[] = [];
+    for (const part of affectedParticipants) {
+      const pCats = await db.query.participantCategories.findMany({
+        where: eq(participantCategories.participantId, part.id),
+      });
+
+      for (const pc of pCats) {
+        const cat = catMap.get(pc.categoryId);
+        participantsPayload.push({
+          "ID Peserta": part.uniqueId,
+          "Nama Atlet": part.name,
+          "Name": part.name,
+          "Nama Peserta": part.name,
+          "Kategori": cat ? cat.name : "Kategori",
+          "kategoriSlug": cat ? cat.slug : "",
+          "Asal Kontingen": part.kontingen || "-",
+          "Order ID": part.orderId,
+          "No kontak": part.whatsapp || "",
+          "WhatsApp": part.whatsapp || "",
+          "Koordinator": part.kontingen || part.name,
+          "Gelombang": pc.gelombangKual || 1,
+          "Bantalan": pc.bantalanKual || 1,
+          "Target": pc.targetKual || "A",
+          "gbtKualLabel": pc.gbtKualLabel || "1-1A",
+        });
+      }
+    }
+
+    // 6. Enqueue Dual-Write sync ke Google Sheets via BullMQ
+    enqueueGasSync("validate-payment", {
+      action: "validate-payment",
+      orderId,
+      spreadsheetId: MASTER_SPREADSHEET_ID,
+      isMaster: true,
+      isResend: !!isResend,
+      verifiedBy: authCheck.userName,
+    }).catch((err) => console.warn("⚠️ [Payments] GAS sync enqueue warning:", err));
+
+    return c.json({
+      success: true,
+      message: "Validasi berhasil. Status LUNAS dan slot G-BT telah dialokasikan.",
+      participants: participantsPayload,
+    });
+  } catch (error: any) {
+    console.error("❌ [Validate Payment Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
+// ==========================================
+// 3. POST /payments/reject
+// ==========================================
+paymentsRouter.post("/reject", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { orderId, pin, alasan } = body;
+
+    const authCheck = await verifyPanitiaAccess(c, "validasi", pin);
+    if (!authCheck.authorized) {
+      return c.json({ success: false, message: "Akses ditolak. PIN tidak valid." }, 401);
+    }
+
+    if (!orderId) {
+      return c.json({ success: false, message: "Order ID harus diisi." }, 400);
+    }
+
+    const affectedParts = await db.query.participants.findMany({
+      where: eq(participants.orderId, orderId),
+    });
+
+    for (const part of affectedParts) {
+      await db
+        .update(participantCategories)
+        .set({
+          paymentStatus: "DITOLAK",
+        })
+        .where(eq(participantCategories.participantId, part.id));
+    }
+
+    // Enqueue dual-write sync ke GAS
+    enqueueGasSync("reject-pembayaran", {
+      action: "reject-pembayaran",
+      orderId,
+      spreadsheetId: MASTER_SPREADSHEET_ID,
+      isMaster: true,
+      alasan: alasan || "Bukti tidak valid atau tidak terbaca",
+    }).catch((err) => console.warn("⚠️ [Reject Payment] GAS sync warning:", err));
+
+    return c.json({
+      success: true,
+      message: "Pembayaran berhasil ditolak.",
+    });
+  } catch (error: any) {
+    console.error("❌ [Reject Payment Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
+// ==========================================
+// 4. POST /payments/upload-bukti
+// ==========================================
+paymentsRouter.post("/upload-bukti", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const {
+      orderId,
+      fileBase64,
+      mimeType,
+      fileName,
+      files,
+      koordinator,
+      klub,
+      provinsi,
+      kabupatenKota,
+      totalTagihan,
+    } = body;
+
+    if (!orderId || (!fileBase64 && (!files || files.length === 0))) {
+      return c.json({ success: false, message: "Data bukti pembayaran tidak lengkap." }, 400);
+    }
+
+    const fileList =
+      files && Array.isArray(files) && files.length > 0
+        ? files
+        : [{ fileBase64, mimeType, fileName }];
+
+    // Simpan file bukti pertama ke disk lokal VPS
+    const firstFile = fileList[0];
+    const saved = await saveBase64File(
+      "bukti",
+      firstFile.fileName || `Bukti_${orderId}.jpg`,
+      firstFile.fileBase64,
+      firstFile.mimeType || "image/jpeg"
+    );
+
+    // Update status di database lokal
+    const parts = await db.query.participants.findMany({
+      where: eq(participants.orderId, orderId),
+    });
+
+    for (const part of parts) {
+      await db
+        .update(participantCategories)
+        .set({
+          paymentStatus: "MENUNGGU_VALIDASI",
+          buktiUrl: saved.relativeUrl,
+        })
+        .where(eq(participantCategories.participantId, part.id));
+    }
+
+    // Enqueue dual-write sync ke GAS
+    enqueueGasSync("upload-bukti", {
+      action: "upload-bukti",
+      orderId,
+      spreadsheetId: MASTER_SPREADSHEET_ID,
+      isMaster: true,
+      files: fileList,
+      fileBase64: firstFile.fileBase64,
+      mimeType: firstFile.mimeType || "image/jpeg",
+      fileName: firstFile.fileName || `Bukti_${orderId}.jpg`,
+    }).catch((err) => console.warn("⚠️ [Upload Bukti] GAS sync warning:", err));
+
+    return c.json({
+      success: true,
+      message: "Bukti berhasil diupload",
+      fileUrl: saved.relativeUrl,
+    });
+  } catch (error: any) {
+    console.error("❌ [Upload Bukti Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
