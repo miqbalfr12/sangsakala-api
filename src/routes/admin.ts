@@ -11,6 +11,8 @@ import {
   gasSyncLog,
   activityLogs,
   panitiaUsers,
+  scoreRecords,
+  aduanMatches,
 } from "../db/schema";
 import { autoPackCategoryGBT } from "../lib/gbt";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
@@ -23,6 +25,10 @@ export const adminRouter = new Hono();
 
 const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 const EVENT_SLUG = "indonesia-horsebow-competition-2026";
+
+function isUUID(str: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+}
 
 // ==========================================
 // 1. GET /admin/stats
@@ -362,7 +368,9 @@ adminRouter.get("/gbt/:categoryId", async (c) => {
     const categoryId = c.req.param("categoryId");
 
     const category = await db.query.eventCategories.findFirst({
-      where: or(eq(eventCategories.id, categoryId), eq(eventCategories.slug, categoryId)),
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
     });
 
     if (!category) {
@@ -429,6 +437,188 @@ adminRouter.get("/gbt/:categoryId", async (c) => {
       slots,
     });
   } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+
+// ==========================================
+// 4A. GET /admin/category-sheet/:categoryId
+// Data Lengkap Peserta per Kategori Format Spreadsheet (Biodata, G-BT, Kualifikasi, Eliminasi, Aduan)
+// ==========================================
+adminRouter.get("/category-sheet/:categoryId", async (c) => {
+  try {
+    const categoryId = c.req.param("categoryId");
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    // 1. Ambil pendaftaran kategori
+    const pCats = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.categoryId, category.id),
+      orderBy: [
+        asc(participantCategories.gelombangKual),
+        asc(participantCategories.bantalanKual),
+        asc(participantCategories.targetKual),
+        asc(participantCategories.createdAt),
+      ],
+    });
+
+    // 2. Map data peserta lengkap
+    const allParts = await db.query.participants.findMany();
+    const partMap = new Map<string, typeof allParts[0]>();
+    for (const p of allParts) {
+      partMap.set(p.id, p);
+    }
+
+    // 3. Ambil data rankings Kualifikasi & Eliminasi
+    const categoryRankings = await db.query.rankings.findMany({
+      where: eq(rankings.categoryId, category.id),
+    });
+    const rankMap = new Map<string, { kual?: typeof categoryRankings[0]; elim?: typeof categoryRankings[0] }>();
+    for (const r of categoryRankings) {
+      const entry = rankMap.get(r.participantId) || {};
+      if (r.tahap?.toUpperCase() === "KUALIFIKASI") entry.kual = r;
+      else if (r.tahap?.toUpperCase() === "ELIMINASI") entry.elim = r;
+      rankMap.set(r.participantId, entry);
+    }
+
+    // 4. Ambil skor per rambahan dari scoreRecords
+    const allScoreRecords = await db.query.scoreRecords.findMany({
+      where: eq(scoreRecords.categoryId, category.id),
+      orderBy: [asc(scoreRecords.rambahanNumber)],
+    });
+    const scoresMap = new Map<string, { kualScores: number[]; elimScores: number[] }>();
+    for (const sr of allScoreRecords) {
+      const entry = scoresMap.get(sr.participantId) || { kualScores: [], elimScores: [] };
+      if (sr.tahap?.toUpperCase() === "KUALIFIKASI") {
+        entry.kualScores[sr.rambahanNumber - 1] = sr.total;
+      } else if (sr.tahap?.toUpperCase() === "ELIMINASI") {
+        entry.elimScores[sr.rambahanNumber - 1] = sr.total;
+      }
+      scoresMap.set(sr.participantId, entry);
+    }
+
+    // 5. Ambil data Aduan (Bagan)
+    const matches = await db.query.aduanMatches.findMany({
+      where: eq(aduanMatches.categoryId, category.id),
+    });
+    const aduanMap = new Map<string, { highestRound: string; result: string }>();
+    for (const m of matches) {
+      if (m.participantAId) {
+        const isWinner = m.winnerId === m.participantAId;
+        const cur = aduanMap.get(m.participantAId);
+        aduanMap.set(m.participantAId, {
+          highestRound: m.round,
+          result: isWinner ? (m.round.toLowerCase().includes("final") ? "Juara 1 🥇" : "Menang") : (cur?.result || "Kalah"),
+        });
+      }
+      if (m.participantBId) {
+        const isWinner = m.winnerId === m.participantBId;
+        const cur = aduanMap.get(m.participantBId);
+        aduanMap.set(m.participantBId, {
+          highestRound: m.round,
+          result: isWinner ? (m.round.toLowerCase().includes("final") ? "Juara 1 🥇" : "Menang") : (cur?.result || "Kalah"),
+        });
+      }
+    }
+
+    // 6. Susun baris spreadsheet
+    let lunasCount = 0;
+    let hadirCount = 0;
+
+    const rows = pCats.map((pc, idx) => {
+      const p = partMap.get(pc.participantId);
+      if (pc.paymentStatus === "LUNAS") lunasCount++;
+      if (pc.hadir) hadirCount++;
+
+      const pRanks = rankMap.get(pc.participantId);
+      const pScores = scoresMap.get(pc.participantId);
+      const pAduan = aduanMap.get(pc.participantId);
+
+      return {
+        no: idx + 1,
+        pCatId: pc.id,
+        participantId: pc.participantId,
+        uniqueId: p?.uniqueId || "-",
+        name: p?.name || "-",
+        gender: p?.gender || "-",
+        birthDate: p?.birthDate || "-",
+        age: p?.ageAtEvent || "-",
+        kontingen: p?.kontingen || "-",
+        sekolah: p?.asalSekolah || "-",
+        whatsapp: p?.whatsapp || "-",
+        email: p?.email || "-",
+        provinsi: p?.provinsi || "-",
+        kabupatenKota: p?.kabupatenKota || "-",
+        gelombang: pc.gelombangKual ?? "-",
+        bantalan: pc.bantalanKual ?? "-",
+        target: pc.targetKual ?? "-",
+        gbt: pc.gbtKualLabel || "-",
+        status: pc.paymentStatus || "PENDING",
+        hadir: pc.hadir || false,
+        kualifikasi: {
+          total: pRanks?.kual?.totalSkor ?? null,
+          jmlPlus: pRanks?.kual?.jmlPlus ?? null,
+          jml6: pRanks?.kual?.jml6 ?? null,
+          jml5: pRanks?.kual?.jml5 ?? null,
+          rank: pRanks?.kual?.rank ?? null,
+          rambahanTotals: pScores?.kualScores || [],
+        },
+        eliminasi: {
+          total: pRanks?.elim?.totalSkor ?? null,
+          jmlPlus: pRanks?.elim?.jmlPlus ?? null,
+          jml6: pRanks?.elim?.jml6 ?? null,
+          jml5: pRanks?.elim?.jml5 ?? null,
+          rank: pRanks?.elim?.rank ?? null,
+          isPass: pc.isPassEliminasi || false,
+          rambahanTotals: pScores?.elimScores || [],
+        },
+        aduan: {
+          isPass: pc.isPassAduan || false,
+          seed: pc.seedAduan || null,
+          highestRound: pAduan?.highestRound || "-",
+          result: pAduan?.result || "-",
+        },
+      };
+    });
+
+    return c.json({
+      success: true,
+      category: {
+        id: category.id,
+        name: category.name,
+        slug: category.slug,
+        isOfficial: Boolean(category.isOfficial) || category.slug === "official",
+        startGelombang: category.startGelombang,
+        startBantalan: category.startBantalan,
+        maxBantalan: category.maxBantalan,
+        targetPerBantalan: category.targetPerBantalan,
+        rambahanKualifikasi: category.rambahanKualifikasi || 5,
+        arrowKualifikasi: category.arrowKualifikasi || 9,
+        rambahanEliminasi: category.rambahanEliminasi || 2,
+        arrowEliminasi: category.arrowEliminasi || 6,
+        quotaEliminasi: category.quotaEliminasi || 32,
+        quotaAduan: category.quotaAduan || 16,
+        penilaianAduan: category.penilaianAduan || "Total Poin",
+      },
+      stats: {
+        total: rows.length,
+        lunas: lunasCount,
+        pending: rows.length - lunasCount,
+        hadir: hadirCount,
+      },
+      rows,
+    });
+  } catch (error: any) {
+    console.error("❌ [Category Sheet Error]:", error);
     return c.json({ success: false, message: error.message }, 500);
   }
 });
