@@ -480,9 +480,12 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       globalOrderMap.set(p.id, idx + 1);
     });
 
-    // 3. Ambil pendaftaran kategori ini (G-BT & status)
+    // 3. Ambil pendaftaran kategori ini (G-BT & status) - HANYA yang LUNAS
     const pCats = await db.query.participantCategories.findMany({
-      where: eq(participantCategories.categoryId, category.id),
+      where: and(
+        eq(participantCategories.categoryId, category.id),
+        eq(participantCategories.paymentStatus, "LUNAS")
+      ),
       orderBy: [
         asc(participantCategories.gelombangKual),
         asc(participantCategories.bantalanKual),
@@ -533,8 +536,11 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
 
     // Helper membuat baris PesertaData
     const buildPesertaDataList = (rankList: typeof catRankings, tahap: "KUALIFIKASI" | "ELIMINASI", numRambahan: number) => {
-      if (rankList.length > 0) {
-        return rankList.map((r) => {
+      // Pastikan hanya peserta berstatus LUNAS yang muncul di tabel
+      const activeRankList = rankList.filter((r) => pCatMap.has(r.participantId));
+
+      if (activeRankList.length > 0) {
+        return activeRankList.map((r) => {
           const p = partMap.get(r.participantId);
           const pc = pCatMap.get(r.participantId);
           const gel = tahap === "KUALIFIKASI" ? pc?.gelombangKual : (pc?.gelombangElim ?? pc?.gelombangKual);
