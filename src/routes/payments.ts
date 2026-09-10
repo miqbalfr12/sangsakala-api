@@ -353,14 +353,20 @@ paymentsRouter.post("/upload-bukti", async (c) => {
         ? files
         : [{ fileBase64, mimeType, fileName }];
 
-    // Simpan file bukti pertama ke disk lokal VPS
-    const firstFile = fileList[0];
-    const saved = await saveBase64File(
-      "bukti",
-      firstFile.fileName || `Bukti_${orderId}.jpg`,
-      firstFile.fileBase64,
-      firstFile.mimeType || "image/jpeg"
-    );
+    // Simpan seluruh file bukti ke disk lokal VPS
+    const savedUrls: string[] = [];
+    for (let i = 0; i < fileList.length; i++) {
+      const f = fileList[i];
+      const saved = await saveBase64File(
+        "bukti",
+        f.fileName || `Bukti_${orderId}_${i + 1}.jpg`,
+        f.fileBase64,
+        f.mimeType || "image/jpeg"
+      );
+      savedUrls.push(`https://api.sangsakala.com${saved.relativeUrl}`);
+    }
+
+    const allBuktiUrls = savedUrls.join(",");
 
     // Update status di database lokal
     const parts = await db.query.participants.findMany({
@@ -372,7 +378,7 @@ paymentsRouter.post("/upload-bukti", async (c) => {
         .update(participantCategories)
         .set({
           paymentStatus: "MENUNGGU_VALIDASI",
-          buktiUrl: saved.relativeUrl,
+          buktiUrl: allBuktiUrls,
         })
         .where(eq(participantCategories.participantId, part.id));
 
@@ -385,21 +391,22 @@ paymentsRouter.post("/upload-bukti", async (c) => {
     }
 
     // Enqueue dual-write sync ke GAS
+    const firstFile = fileList[0];
     enqueueGasSync("upload-bukti", {
       action: "upload-bukti",
       orderId,
       spreadsheetId: MASTER_SPREADSHEET_ID,
       isMaster: true,
       files: fileList,
-      fileBase64: firstFile.fileBase64,
-      mimeType: firstFile.mimeType || "image/jpeg",
-      fileName: firstFile.fileName || `Bukti_${orderId}.jpg`,
+      fileBase64: firstFile?.fileBase64,
+      mimeType: firstFile?.mimeType || "image/jpeg",
+      fileName: firstFile?.fileName || `Bukti_${orderId}.jpg`,
     }).catch((err) => console.warn("⚠️ [Upload Bukti] GAS sync warning:", err));
 
     return c.json({
       success: true,
       message: "Bukti berhasil diupload",
-      fileUrl: saved.relativeUrl,
+      fileUrl: allBuktiUrls,
     });
   } catch (error: any) {
     console.error("❌ [Upload Bukti Error]:", error);
