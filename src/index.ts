@@ -7,6 +7,7 @@ import { scoresRouter } from "./routes/scores";
 import { paymentsRouter } from "./routes/payments";
 import { absenRouter } from "./routes/absen";
 import { adminRouter } from "./routes/admin";
+import { registerRouter } from "./routes/register";
 import "./workers/gas-sync.worker"; // Aktifkan BullMQ background worker
 
 const app = new Hono();
@@ -50,6 +51,7 @@ app.route("/scores", scoresRouter);
 app.route("/payments", paymentsRouter);
 app.route("/absen", absenRouter);
 app.route("/admin", adminRouter);
+app.route("/register", registerRouter);
 
 // Global Error Handler
 app.onError((err, c) => {
