@@ -530,7 +530,16 @@ adminRouter.get("/category-sheet/:categoryId", async (c) => {
       }
     }
 
-    // 6. Susun baris spreadsheet
+    // 6. Urutan pendaftaran asli di kategori ini (berdasarkan waktu daftar / createdAt)
+    const sortedByCreated = [...pCats].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    const regOrderMap = new Map<string, number>();
+    sortedByCreated.forEach((pc, idx) => {
+      regOrderMap.set(pc.id, idx + 1);
+    });
+
+    // 7. Susun baris spreadsheet
     let lunasCount = 0;
     let hadirCount = 0;
 
@@ -545,6 +554,8 @@ adminRouter.get("/category-sheet/:categoryId", async (c) => {
 
       return {
         no: idx + 1,
+        regOrder: regOrderMap.get(pc.id) || (idx + 1),
+        registeredAt: pc.createdAt,
         pCatId: pc.id,
         participantId: pc.participantId,
         uniqueId: p?.uniqueId || "-",
