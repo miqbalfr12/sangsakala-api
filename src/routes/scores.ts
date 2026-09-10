@@ -533,9 +533,16 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
 
     const numRambahanKual = category.rambahanKualifikasi || 6;
     const numRambahanElim = category.rambahanEliminasi || 6;
+    const numArrowsKual = category.arrowKualifikasi || 6;
+    const numArrowsElim = category.arrowEliminasi || 6;
 
     // Helper membuat baris PesertaData
-    const buildPesertaDataList = (rankList: typeof catRankings, tahap: "KUALIFIKASI" | "ELIMINASI", numRambahan: number) => {
+    const buildPesertaDataList = (
+      rankList: typeof catRankings,
+      tahap: "KUALIFIKASI" | "ELIMINASI",
+      numRambahan: number,
+      numArrows: number
+    ) => {
       // Pastikan hanya peserta berstatus LUNAS yang muncul di tabel
       const activeRankList = rankList.filter((r) => pCatMap.has(r.participantId));
 
@@ -549,9 +556,14 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
           const rambahanData = [];
           for (let num = 1; num <= numRambahan; num++) {
             const rec = scoreRecordMap.get(`${r.participantId}-${tahap}-${num}`);
+            const rawArrows = rec?.scores || [];
+            const arrows = Array.from({ length: numArrows }, (_, idx) => {
+              const val = rawArrows[idx];
+              return val !== undefined && val !== null && val !== "" ? val : "-";
+            });
             rambahanData.push({
               nomor: num,
-              arrows: rec?.scores || [],
+              arrows,
               totalRambahan: rec ? rec.total : "-",
             });
           }
@@ -578,7 +590,7 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
         for (let num = 1; num <= numRambahan; num++) {
           rambahanData.push({
             nomor: num,
-            arrows: [],
+            arrows: Array(numArrows).fill("-"),
             totalRambahan: "-",
           });
         }
@@ -595,9 +607,9 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       });
     };
 
-    const parsedPesertaData = buildPesertaDataList(kualRankList, "KUALIFIKASI", numRambahanKual);
+    const parsedPesertaData = buildPesertaDataList(kualRankList, "KUALIFIKASI", numRambahanKual, numArrowsKual);
     const parsedEliminasiData = elimRankList.length > 0
-      ? buildPesertaDataList(elimRankList, "ELIMINASI", numRambahanElim)
+      ? buildPesertaDataList(elimRankList, "ELIMINASI", numRambahanElim, numArrowsElim)
       : [];
 
     // 7. Ambil Aduan / Bracket Data
@@ -751,6 +763,9 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
         showKualifikasi: Boolean(category.showKualifikasi),
         showEliminasi: Boolean(category.showEliminasi),
         showAduan: Boolean(category.showAduan),
+        arrowKualifikasi: numArrowsKual,
+        arrowEliminasi: numArrowsElim,
+        arrowAduan: category.arrowAduan || 3,
         rambahanKualifikasi: numRambahanKual,
         rambahanEliminasi: numRambahanElim,
         quotaEliminasi: category.quotaEliminasi || 32,
