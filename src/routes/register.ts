@@ -135,3 +135,67 @@ registerRouter.post("/", async (c) => {
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
+
+// ==========================================
+// 2. POST /register/update-wilayah
+// Update data Provinsi & Kabupaten/Kota atlet (Lengkapi Data Wilayah)
+// ==========================================
+registerRouter.post("/update-wilayah", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { id, provinsi, kabupatenKota } = body;
+
+    if (!id || !provinsi || !kabupatenKota) {
+      return c.json(
+        { success: false, message: "Data tidak lengkap. ID, provinsi, dan kabupatenKota wajib diisi." },
+        400
+      );
+    }
+
+    const provClean = provinsi.toString().trim();
+    const kabClean = kabupatenKota.toString().trim();
+
+    // ID bisa berupa uniqueId (misal "SS26-001"), orderId ("ORD-xxx"), atau UUID participants.id
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    const whereClause = isUuid
+      ? or(eq(participants.id, id), eq(participants.uniqueId, id), eq(participants.orderId, id))
+      : or(eq(participants.uniqueId, id), eq(participants.orderId, id));
+
+    const matched = await db.query.participants.findMany({
+      where: whereClause,
+    });
+
+    if (matched.length === 0) {
+      return c.json({ success: false, message: `Peserta dengan ID/Order ${id} tidak ditemukan.` }, 404);
+    }
+
+    // Update langsung di PostgreSQL
+    await db
+      .update(participants)
+      .set({
+        provinsi: provClean,
+        kabupatenKota: kabClean,
+      })
+      .where(whereClause);
+
+    // Enqueue dual-write ke Google Spreadsheet Master agar tetap sinkron
+    enqueueGasSync("update-wilayah", {
+      action: "update-wilayah",
+      spreadsheetId: MASTER_SPREADSHEET_ID,
+      isMaster: true,
+      id,
+      provinsi: provClean,
+      kabupatenKota: kabClean,
+    }).catch((err) => console.warn("⚠️ [Update Wilayah] Enqueue GAS warning:", err));
+
+    return c.json({
+      success: true,
+      message: `Berhasil memperbarui data wilayah (${matched.length} peserta)`,
+      updatedCount: matched.length,
+    });
+  } catch (error: any) {
+    console.error("❌ [Update Wilayah Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
