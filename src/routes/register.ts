@@ -63,6 +63,7 @@ registerRouter.post("/", async (c) => {
           whatsapp: data.whatsapp || null,
           kontingen: data.klub || null,
           asalSekolah: p.asalSekolah || null,
+          nisn: p.nisn || null,
           birthDate: p.birthDate || null,
           ageAtEvent: p.ageAtEvent ? Number(p.ageAtEvent) : null,
           gender: p.gender || null,
@@ -78,6 +79,7 @@ registerRouter.post("/", async (c) => {
             name: p.name,
             kontingen: data.klub || null,
             asalSekolah: p.asalSekolah || null,
+            nisn: p.nisn || null,
             koordinatorName: data.koordinatorName || (data.registrationType === "Individu" ? p.name : data.klub || p.name),
             registrationType: data.registrationType || (data.participants.length > 1 ? "Kolektif" : "Individu"),
             totalPrice: data.totalPrice ? Number(data.totalPrice) : 0,
@@ -195,6 +197,58 @@ registerRouter.post("/update-wilayah", async (c) => {
     });
   } catch (error: any) {
     console.error("❌ [Update Wilayah Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
+// ==========================================
+// 2B. POST /register/update-nisn
+// Update data NISN atlet (Lengkapi Data NISN)
+// ==========================================
+registerRouter.post("/update-nisn", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { id, nisn } = body;
+
+    if (!id || nisn === undefined || nisn === null) {
+      return c.json(
+        { success: false, message: "Data tidak lengkap. ID dan NISN wajib diisi." },
+        400
+      );
+    }
+
+    const nisnClean = nisn.toString().trim();
+
+    // ID bisa berupa uniqueId (misal "P-BAEELZ"), orderId ("ORD-xxx"), atau UUID participants.id
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    const whereClause = isUuid
+      ? or(eq(participants.id, id), eq(participants.uniqueId, id), eq(participants.orderId, id))
+      : or(eq(participants.uniqueId, id), eq(participants.orderId, id));
+
+    const matched = await db.query.participants.findMany({
+      where: whereClause,
+    });
+
+    if (matched.length === 0) {
+      return c.json({ success: false, message: `Peserta dengan ID/Order ${id} tidak ditemukan.` }, 404);
+    }
+
+    // Update langsung di PostgreSQL
+    await db
+      .update(participants)
+      .set({
+        nisn: nisnClean,
+      })
+      .where(whereClause);
+
+    return c.json({
+      success: true,
+      message: `Berhasil memperbarui data NISN (${matched.length} peserta)`,
+      updatedCount: matched.length,
+      nisn: nisnClean,
+    });
+  } catch (error: any) {
+    console.error("❌ [Update NISN Error]:", error);
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
@@ -464,6 +518,9 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Kontingen": p.kontingen || "-",
         "Asal Kontingen": p.kontingen || "-",
         "Asal Sekolah": p.asalSekolah || "-",
+        "asalSekolah": p.asalSekolah || "",
+        "NISN": p.nisn || "",
+        "nisn": p.nisn || "",
         "WhatsApp": p.whatsapp || "-",
         "No kontak": p.whatsapp || "-",
         "Email": p.email || "-",

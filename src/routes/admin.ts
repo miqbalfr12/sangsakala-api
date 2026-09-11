@@ -145,6 +145,9 @@ adminRouter.get("/participants", async (c) => {
         orderId: p.orderId,
         kontingen: p.kontingen || "-",
         sekolah: p.asalSekolah || "-",
+        asalSekolah: p.asalSekolah || "-",
+        nisn: p.nisn || "-",
+        birthDate: p.birthDate || null,
         whatsapp: p.whatsapp || "-",
         email: p.email || "-",
         gender: p.gender || "-",
@@ -168,6 +171,7 @@ adminRouter.get("/participants", async (c) => {
           p.uniqueId.toLowerCase().includes(q) ||
           p.kontingen.toLowerCase().includes(q) ||
           p.orderId.toLowerCase().includes(q) ||
+          (p.nisn && p.nisn.toLowerCase().includes(q)) ||
           (p.koordinatorName && p.koordinatorName.toLowerCase().includes(q)) ||
           (p.provinsi && p.provinsi.toLowerCase().includes(q)) ||
           (p.kabupatenKota && p.kabupatenKota.toLowerCase().includes(q))
@@ -209,6 +213,7 @@ adminRouter.patch("/participants/:id", async (c) => {
       name,
       gender,
       birthDate,
+      nisn,
       whatsapp,
       email,
       kontingen,
@@ -232,7 +237,8 @@ adminRouter.patch("/participants/:id", async (c) => {
       .set({
         name: name !== undefined ? name : existing.name,
         gender: gender !== undefined ? gender : existing.gender,
-        birthDate: birthDate !== undefined ? (parseDateToISO(birthDate) || null) : existing.birthDate,
+        birthDate: birthDate !== undefined ? (birthDate ? (parseDateToISO(birthDate) || null) : null) : existing.birthDate,
+        nisn: nisn !== undefined ? (nisn ? nisn.trim() : null) : existing.nisn,
         whatsapp: whatsapp !== undefined ? whatsapp : existing.whatsapp,
         email: email !== undefined ? email : existing.email,
         kontingen: kontingen !== undefined ? kontingen : existing.kontingen,
@@ -263,8 +269,8 @@ adminRouter.patch("/participants/:id", async (c) => {
       detail: {
         participantId: id,
         uniqueId: existing.uniqueId,
-        before: { name: existing.name, kontingen: existing.kontingen },
-        after: { name, kontingen, status, hadir },
+        before: { name: existing.name, kontingen: existing.kontingen, nisn: existing.nisn, birthDate: existing.birthDate },
+        after: { name, kontingen, status, hadir, nisn, birthDate },
       },
     });
 

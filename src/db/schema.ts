@@ -95,6 +95,7 @@ export const participants = pgTable("participants", {
   whatsapp: text("whatsapp"),
   kontingen: text("kontingen"),
   asalSekolah: text("asal_sekolah"),
+  nisn: text("nisn"),
   birthDate: date("birth_date"),
   ageAtEvent: integer("age_at_event"),
   gender: text("gender"), // L | P
