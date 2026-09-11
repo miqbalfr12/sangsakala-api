@@ -10,6 +10,7 @@ import { autoPackCategoryGBT } from "../lib/gbt";
 import { saveBase64File } from "../lib/storage";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyPanitiaAccess } from "../lib/auth-helper";
+import { sendWhatsAppMessage } from "../lib/wabot";
 import { eq, and, sql } from "drizzle-orm";
 
 export const paymentsRouter = new Hono();
@@ -334,18 +335,57 @@ paymentsRouter.post("/reject", async (c) => {
         .where(eq(participantCategories.participantId, part.id));
     }
 
-    // Enqueue dual-write sync ke GAS
+    const rejectReason = alasan || "Bukti transfer tidak valid, buram, atau nominal transfer tidak sesuai.";
+
+    // Enqueue dual-write sync ke GAS (backup)
     enqueueGasSync("reject-pembayaran", {
       action: "reject-pembayaran",
       orderId,
       spreadsheetId: MASTER_SPREADSHEET_ID,
       isMaster: true,
-      alasan: alasan || "Bukti tidak valid atau tidak terbaca",
+      alasan: rejectReason,
     }).catch((err) => console.warn("⚠️ [Reject Payment] GAS sync warning:", err));
+
+    // Kirim notifikasi WA penolakan ke Koordinator / Peserta
+    let waSent = false;
+    let recipientPhone = "";
+    let recipientName = "Peserta";
+
+    if (affectedParts.length > 0) {
+      const p0 = affectedParts[0];
+      recipientPhone = (p0.whatsapp || "").toString().replace(/[^0-9]/g, "");
+      recipientName = p0.koordinatorName || p0.name || "Peserta";
+      const isIndividu = p0.registrationType === "Individu" || affectedParts.length === 1;
+      const dashboardParam = isIndividu && p0.uniqueId
+        ? `peserta=${p0.uniqueId}`
+        : `kolektif=${orderId}`;
+
+      const dashboardUrl = `https://indonesia-horsebow-competition-2026.sangsakala.com/dashboard?${dashboardParam}`;
+
+      let rejectMsg = `❌ *BUKTI PEMBAYARAN DITOLAK* ❌\n\n`;
+      rejectMsg += `Halo *${recipientName}*,\n\n`;
+      rejectMsg += `Bukti pembayaran untuk Order ID: *${orderId}* ditolak oleh panitia.\n`;
+      rejectMsg += `Alasan: _${rejectReason}_\n\n`;
+      rejectMsg += `Harap segera MENGUNGGAH ULANG bukti pembayaran yang valid (struk transfer yang jelas dan terbaca) melalui link berikut:\n`;
+      rejectMsg += `👉 ${dashboardUrl}\n\n`;
+      rejectMsg += `Jika Anda merasa ada kekeliruan atau butuh bantuan, silakan hubungi admin panitia.\nTerima kasih.`;
+
+      if (recipientPhone) {
+        waSent = await sendWhatsAppMessage(recipientPhone, rejectMsg);
+      } else {
+        console.warn(`⚠️ [Reject Payment] Tidak ada nomor WhatsApp untuk Order ID: ${orderId}`);
+      }
+    }
 
     return c.json({
       success: true,
-      message: "Pembayaran berhasil ditolak.",
+      message: waSent
+        ? "Pembayaran berhasil ditolak dan notifikasi WhatsApp telah dikirim ke peserta."
+        : "Pembayaran berhasil ditolak.",
+      orderId,
+      whatsapp: recipientPhone,
+      recipientName,
+      waSent,
     });
   } catch (error: any) {
     console.error("❌ [Reject Payment Error]:", error);
