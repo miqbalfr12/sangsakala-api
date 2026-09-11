@@ -31,7 +31,12 @@ const inputScoreSchema = z.object({
   idPeserta: z.string().min(1, "ID Peserta wajib diisi"),
   kategori: z.string().min(1, "Kategori wajib diisi"),
   tahapan: z.string().min(1, "Tahapan wajib diisi"),
-  rambahan: z.coerce.number().min(1, "Nomor rambahan wajib diisi"),
+  rambahan: z.preprocess((val) => {
+    if (typeof val === "number") return val;
+    if (!val) return 1;
+    const match = String(val).match(/\d+/);
+    return match ? parseInt(match[0], 10) : 1;
+  }, z.number().min(1, "Nomor rambahan wajib diisi")),
   scores: z.array(z.string()).min(1, "Skor anak panah wajib diisi"),
   photoUrl: z.string().optional(),
   queueRowIndex: z.any().optional(),
@@ -143,8 +148,9 @@ scoresRouter.post("/input", async (c) => {
     });
 
     // 2. Update Status di Tabel score_queue (Menjadi DONE)
+    let updatedQueue = false;
     if (data.queueId) {
-      await db
+      const result = await db
         .update(scoreQueue)
         .set({
           status: "DONE",
@@ -156,17 +162,30 @@ scoresRouter.post("/input", async (c) => {
           jml5: calc.jml5,
           completedAt: new Date(),
         })
-        .where(eq(scoreQueue.id, data.queueId));
-    } else {
-      // Cari antrean yang cocok jika queueId tidak dikirim
-      const matchingQueue = await db.query.scoreQueue.findFirst({
+        .where(eq(scoreQueue.id, data.queueId))
+        .returning();
+      if (result.length > 0) updatedQueue = true;
+    }
+
+    if (!updatedQueue) {
+      // Cari antrean PENDING yang cocok untuk peserta ini (FIFO)
+      const matchingQueues = await db.query.scoreQueue.findMany({
         where: and(
           eq(scoreQueue.participantId, participant.id),
-          eq(scoreQueue.tahapan, data.tahapan),
           eq(scoreQueue.status, "PENDING")
         ),
+        orderBy: [asc(scoreQueue.createdAt)],
       });
-      if (matchingQueue) {
+
+      // Cari yang paling relevan dengan tahapan jika ada
+      let targetQueue = matchingQueues.find((q) =>
+        q.tahapan.toUpperCase().includes(data.tahapan.toUpperCase())
+      );
+      if (!targetQueue && matchingQueues.length > 0) {
+        targetQueue = matchingQueues[0];
+      }
+
+      if (targetQueue) {
         await db
           .update(scoreQueue)
           .set({
@@ -179,7 +198,7 @@ scoresRouter.post("/input", async (c) => {
             jml5: calc.jml5,
             completedAt: new Date(),
           })
-          .where(eq(scoreQueue.id, matchingQueue.id));
+          .where(eq(scoreQueue.id, targetQueue.id));
       }
     }
 

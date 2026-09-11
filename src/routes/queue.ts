@@ -240,8 +240,8 @@ queueRouter.get("/", async (c) => {
       const photoFullUrl = item.localPhotoPath
         ? (item.localPhotoPath.startsWith("http")
             ? item.localPhotoPath
-            : `${apiBaseUrl}${item.localPhotoPath}`)
-        : "";
+            : (item.localPhotoPath.startsWith("/") ? item.localPhotoPath : `/${item.localPhotoPath}`))
+        : (item.photoUrl || "");
 
       return {
         id: item.id,
