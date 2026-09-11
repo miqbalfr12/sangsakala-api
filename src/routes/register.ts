@@ -299,6 +299,33 @@ registerRouter.post("/dashboard-data", async (c) => {
         .map((pc) => catMap.get(pc.categoryId)?.slug)
         .filter(Boolean) as string[];
 
+      const categoriesDetail = pCats.map((pc) => {
+        const cat = catMap.get(pc.categoryId);
+        const gbtLabel = pc.gbtKualLabel && pc.gbtKualLabel !== "-" 
+          ? pc.gbtKualLabel 
+          : (pc.gelombangKual && pc.bantalanKual ? `${pc.gelombangKual}-${pc.bantalanKual}${pc.targetKual || ""}` : "-");
+        const gbtElimLabel = pc.gbtElimLabel && pc.gbtElimLabel !== "-" 
+          ? pc.gbtElimLabel 
+          : (pc.gelombangElim && pc.bantalanElim ? `${pc.gelombangElim}-${pc.bantalanElim}${pc.targetElim || ""}` : "-");
+
+        return {
+          categoryId: pc.categoryId,
+          slug: cat?.slug || "",
+          name: cat?.name || "Kategori",
+          isOfficial: cat?.isOfficial || false,
+          gbt: gbtLabel,
+          gelombang: pc.gelombangKual,
+          bantalan: pc.bantalanKual,
+          target: pc.targetKual,
+          gbtElim: gbtElimLabel,
+          gelombangElim: pc.gelombangElim,
+          bantalanElim: pc.bantalanElim,
+          targetElim: pc.targetElim,
+          paymentStatus: pc.paymentStatus,
+          hadir: pc.hadir,
+        };
+      });
+
       return {
         "Order ID": p.orderId || "-",
         "ID Peserta": p.uniqueId || "-",
@@ -308,6 +335,7 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Kategori": catNames || "-",
         "kategoriSlugs": catSlugs,
         "kategoriKeys": catSlugs.join(", "),
+        "categoriesDetail": categoriesDetail,
         "Klub": p.kontingen || "-",
         "Kontingen": p.kontingen || "-",
         "Asal Kontingen": p.kontingen || "-",
