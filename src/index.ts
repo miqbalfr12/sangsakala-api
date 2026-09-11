@@ -76,6 +76,39 @@ app.get("/public/maintenance", async (c) => {
   }
 });
 
+// Public Timeline Endpoint
+app.get("/public/timeline", async (c) => {
+  try {
+    const event = await db.query.events.findFirst({
+      where: eq(events.slug, "indonesia-horsebow-competition-2026"),
+    });
+
+    const config = (event?.config as any) || {};
+    let timeline = config.timeline;
+
+    if (!Array.isArray(timeline) || timeline.length === 0) {
+      timeline = [
+        { no: "1", judul: "Pengumuman Pendaftaran", tanggalMulai: "01/08/2026", tanggalSelesai: "", link: "", ikon: "📢", status: "selesai", tampilDi: "semua" },
+        { no: "2", judul: "Pendaftaran", tanggalMulai: "01/08/2026", tanggalSelesai: "17/09/2026", link: "", ikon: "📝", status: "berlangsung", tampilDi: "semua" },
+        { no: "3", judul: "Pengumuman Hasil Pendaftaran", tanggalMulai: "10/09/2026", tanggalSelesai: "", link: "https://indonesia-horsebow-competition-2026.sangsakala.com/", ikon: "📋", status: "akan-datang", tampilDi: "semua" },
+        { no: "4", judul: "Masa Sanggah Pendaftaran", tanggalMulai: "10/09/2026", tanggalSelesai: "17/09/2026", link: "", ikon: "⚖️", status: "berlangsung", tampilDi: "semua" },
+        { no: "5", judul: "Technical Meeting Online", tanggalMulai: "17/09/2026", tanggalSelesai: "", link: "", ikon: "💻", status: "akan-datang", tampilDi: "semua" },
+        { no: "6", judul: "Pengumuman Pasca Sanggah", tanggalMulai: "18/09/2026", tanggalSelesai: "", link: "", ikon: "📜", status: "akan-datang", tampilDi: "semua" },
+        { no: "7", judul: "Pelaksanaan", tanggalMulai: "19/09/2026", tanggalSelesai: "", link: "", ikon: "🏹", status: "akan-datang", tampilDi: "semua" },
+        { no: "8", judul: "Kualifikasi", tanggalMulai: "19/09/2026", tanggalSelesai: "", link: "", ikon: "🎯", status: "akan-datang", tampilDi: "semua" },
+        { no: "9", judul: "Eliminasi", tanggalMulai: "19/09/2026", tanggalSelesai: "", link: "", ikon: "🏹", status: "akan-datang", tampilDi: "semua" },
+        { no: "10", judul: "Aduan", tanggalMulai: "19/09/2026", tanggalSelesai: "", link: "", ikon: "⚔️", status: "akan-datang", tampilDi: "semua" },
+        { no: "11", judul: "Upacara Penerimaan Piagam (UPP)", tanggalMulai: "19/09/2026", tanggalSelesai: "", link: "", ikon: "🏆", status: "akan-datang", tampilDi: "semua" },
+        { no: "12", judul: "Sertifikat", tanggalMulai: "20/09/2026", tanggalSelesai: "", link: "", ikon: "🏅", status: "akan-datang", tampilDi: "semua" },
+      ];
+    }
+
+    return c.json({ success: true, data: timeline });
+  } catch (err: any) {
+    return c.json({ success: false, message: err.message }, 500);
+  }
+});
+
 // Mount Routes
 app.route("/auth", authRouter);
 app.route("/queue", queueRouter);
