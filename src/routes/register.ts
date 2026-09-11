@@ -295,6 +295,9 @@ registerRouter.post("/dashboard-data", async (c) => {
       const catNames = pCats
         .map((pc) => catMap.get(pc.categoryId)?.name || "Kategori")
         .join(", ");
+      const catSlugs = pCats
+        .map((pc) => catMap.get(pc.categoryId)?.slug)
+        .filter(Boolean) as string[];
 
       return {
         "Order ID": p.orderId || "-",
@@ -303,6 +306,8 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Name": p.name || "-",
         "Nama Peserta": p.name || "-",
         "Kategori": catNames || "-",
+        "kategoriSlugs": catSlugs,
+        "kategoriKeys": catSlugs.join(", "),
         "Klub": p.kontingen || "-",
         "Kontingen": p.kontingen || "-",
         "Asal Kontingen": p.kontingen || "-",
