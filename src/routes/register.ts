@@ -6,9 +6,11 @@ import {
   eventCategories,
   participants,
   participantCategories,
+  scoreRecords,
+  rankings,
 } from "../db/schema";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
-import { eq, and, or } from "drizzle-orm";
+import { eq, and, or, asc, inArray } from "drizzle-orm";
 
 export const registerRouter = new Hono();
 
@@ -248,6 +250,29 @@ registerRouter.post("/dashboard-data", async (c) => {
       }
     }
 
+    // Ambil score records & rankings dari PostgreSQL untuk peserta-peserta ini
+    let allScoreRecords: any[] = [];
+    let allRankings: any[] = [];
+    if (partIds.length > 0) {
+      allScoreRecords = await db.query.scoreRecords.findMany({
+        where: inArray(scoreRecords.participantId, partIds),
+        orderBy: [asc(scoreRecords.rambahanNumber)],
+      });
+      allRankings = await db.query.rankings.findMany({
+        where: inArray(rankings.participantId, partIds),
+      });
+    }
+
+    const scoreRecordMap = new Map<string, any>();
+    for (const sr of allScoreRecords) {
+      scoreRecordMap.set(`${sr.participantId}-${sr.categoryId}-${sr.tahap?.toUpperCase()}-${sr.rambahanNumber}`, sr);
+    }
+
+    const rankingMap = new Map<string, any>();
+    for (const r of allRankings) {
+      rankingMap.set(`${r.participantId}-${r.categoryId}-${r.tahap?.toUpperCase()}`, r);
+    }
+
     let primaryStatus = "PENDING";
     let primaryBukti = "";
 
@@ -308,6 +333,75 @@ registerRouter.post("/dashboard-data", async (c) => {
           ? pc.gbtElimLabel 
           : (pc.gelombangElim && pc.bantalanElim ? `${pc.gelombangElim}-${pc.bantalanElim}${pc.targetElim || ""}` : "-");
 
+        const numArrowsKual = cat?.arrowKualifikasi ?? 9;
+        const numRambahanKual = cat?.rambahanKualifikasi ?? 6;
+        const numArrowsElim = cat?.arrowEliminasi ?? 6;
+        const numRambahanElim = cat?.rambahanEliminasi ?? 6;
+
+        // Build kualifikasi rambahan data from DB
+        let hasKualDbScores = false;
+        let kualTotalFromRecords = 0;
+        const kualRambahanData = [];
+        for (let rNum = 1; rNum <= numRambahanKual; rNum++) {
+          const sr = scoreRecordMap.get(`${p.id}-${pc.categoryId}-KUALIFIKASI-${rNum}`);
+          if (sr) {
+            hasKualDbScores = true;
+            kualTotalFromRecords += sr.total;
+            const arrows = Array.from({ length: numArrowsKual }, (_, idx) => {
+              const val = sr.scores?.[idx];
+              return val !== undefined && val !== null ? val.toString() : "";
+            });
+            kualRambahanData.push({
+              nomor: rNum,
+              arrows,
+              totalRambahan: sr.total.toString(),
+            });
+          } else {
+            kualRambahanData.push({
+              nomor: rNum,
+              arrows: Array(numArrowsKual).fill(""),
+              totalRambahan: "0",
+            });
+          }
+        }
+
+        const kualRank = rankingMap.get(`${p.id}-${pc.categoryId}-KUALIFIKASI`);
+        const kualTotal = kualRank?.totalSkor !== undefined && kualRank?.totalSkor !== null 
+          ? kualRank.totalSkor.toString() 
+          : (hasKualDbScores ? kualTotalFromRecords.toString() : "0");
+
+        // Build eliminasi rambahan data from DB
+        let hasElimDbScores = false;
+        let elimTotalFromRecords = 0;
+        const elimRambahanData = [];
+        for (let rNum = 1; rNum <= numRambahanElim; rNum++) {
+          const sr = scoreRecordMap.get(`${p.id}-${pc.categoryId}-ELIMINASI-${rNum}`);
+          if (sr) {
+            hasElimDbScores = true;
+            elimTotalFromRecords += sr.total;
+            const arrows = Array.from({ length: numArrowsElim }, (_, idx) => {
+              const val = sr.scores?.[idx];
+              return val !== undefined && val !== null ? val.toString() : "";
+            });
+            elimRambahanData.push({
+              nomor: rNum,
+              arrows,
+              totalRambahan: sr.total.toString(),
+            });
+          } else {
+            elimRambahanData.push({
+              nomor: rNum,
+              arrows: Array(numArrowsElim).fill(""),
+              totalRambahan: "0",
+            });
+          }
+        }
+
+        const elimRank = rankingMap.get(`${p.id}-${pc.categoryId}-ELIMINASI`);
+        const elimTotal = elimRank?.totalSkor !== undefined && elimRank?.totalSkor !== null 
+          ? elimRank.totalSkor.toString() 
+          : (hasElimDbScores ? elimTotalFromRecords.toString() : "0");
+
         return {
           categoryId: pc.categoryId,
           slug: cat?.slug || "",
@@ -323,6 +417,36 @@ registerRouter.post("/dashboard-data", async (c) => {
           targetElim: pc.targetElim,
           paymentStatus: pc.paymentStatus,
           hadir: pc.hadir,
+
+          // Format Pertandingan Resmi Kategori dari Database VPS
+          arrowKualifikasi: numArrowsKual,
+          rambahanKualifikasi: numRambahanKual,
+          arrowEliminasi: numArrowsElim,
+          rambahanEliminasi: numRambahanElim,
+          arrowAduan: cat?.arrowAduan ?? 6,
+          rambahanAduan: cat?.rambahanAduan ?? 2,
+          showKualifikasi: cat?.showKualifikasi ?? true,
+          showEliminasi: cat?.showEliminasi ?? false,
+          showAduan: cat?.showAduan ?? false,
+
+          // Skor Langsung dari PostgreSQL DB
+          hasDbScores: hasKualDbScores || hasElimDbScores,
+          kualifikasi: {
+            gelombang: pc.gelombangKual ? pc.gelombangKual.toString() : (gbtLabel.split("-")[0] || ""),
+            bantalan: pc.bantalanKual ? `${pc.bantalanKual}${pc.targetKual || ""}` : (gbtLabel.split("-")[1] || ""),
+            nama: p.name || "",
+            kontingen: p.kontingen || "",
+            totalSkor: kualTotal,
+            rank: kualRank?.rank ? kualRank.rank.toString() : "-",
+            rambahanData: kualRambahanData,
+          },
+          eliminasi: (cat?.showEliminasi || hasElimDbScores) ? {
+            gelombang: pc.gelombangElim ? pc.gelombangElim.toString() : (gbtElimLabel.split("-")[0] || ""),
+            bantalan: pc.bantalanElim ? `${pc.bantalanElim}${pc.targetElim || ""}` : (gbtElimLabel.split("-")[1] || ""),
+            totalSkor: elimTotal,
+            rank: elimRank?.rank ? elimRank.rank.toString() : "-",
+            rambahanData: elimRambahanData,
+          } : null,
         };
       });
 
