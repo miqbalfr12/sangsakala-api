@@ -177,10 +177,16 @@ scoresRouter.post("/input", async (c) => {
         orderBy: [asc(scoreQueue.createdAt)],
       });
 
-      // Cari yang paling relevan dengan tahapan jika ada
+      // Cari yang paling relevan dengan tahapan dan nomor rambahan jika ada
       let targetQueue = matchingQueues.find((q) =>
-        q.tahapan.toUpperCase().includes(data.tahapan.toUpperCase())
+        q.tahapan.toUpperCase().includes(data.tahapan.toUpperCase()) &&
+        q.tahapan.replace(/\D/g, "").includes(String(data.rambahan))
       );
+      if (!targetQueue) {
+        targetQueue = matchingQueues.find((q) =>
+          q.tahapan.toUpperCase().includes(data.tahapan.toUpperCase())
+        );
+      }
       if (!targetQueue && matchingQueues.length > 0) {
         targetQueue = matchingQueues[0];
       }
