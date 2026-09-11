@@ -1,4 +1,4 @@
-﻿import { Hono } from "hono";
+import { Hono } from "hono";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { db } from "../db";
@@ -21,8 +21,18 @@ const loginSchema = z.object({
   role: z.string().optional(),
 });
 
-// 1. POST /auth/login
-authRouter.post("/login", async (c) => {
+// In-memory cache untuk verifikasi PIN agar tidak melakukan bcrypt hash berulang-ulang
+export const pinVerificationCache = new Map<
+  string,
+  { user: typeof panitiaUsers.$inferSelect; expiresAt: number }
+>();
+
+export function clearPinCache() {
+  pinVerificationCache.clear();
+}
+
+// 1. POST /auth/login & POST /auth/verify-pin
+const handleLogin = async (c: any) => {
   const body = await c.req.json().catch(() => ({}));
   const parseResult = loginSchema.safeParse(body);
 
@@ -49,20 +59,29 @@ authRouter.post("/login", async (c) => {
       accessToken,
       refreshToken,
       user: userPayload,
+      nama: userPayload.name,
+      role: userPayload.role,
     });
   }
 
-  // B. Cari di Database Panitia
-  const activePanitia = await db.query.panitiaUsers.findMany({
-    where: eq(panitiaUsers.status, "active"),
-  });
+  // B. Cari di Cache Memory atau Database Panitia
+  let matchedUser: typeof panitiaUsers.$inferSelect | null = null;
+  const cached = pinVerificationCache.get(pin);
+  if (cached && cached.expiresAt > Date.now()) {
+    matchedUser = cached.user;
+  } else {
+    const activePanitia = await db.query.panitiaUsers.findMany({
+      where: eq(panitiaUsers.status, "active"),
+    });
 
-  let matchedUser: typeof activePanitia[0] | null = null;
-  for (const p of activePanitia) {
-    const isMatch = await bcrypt.compare(pin, p.pinHash);
-    if (isMatch) {
-      matchedUser = p;
-      break;
+    for (const p of activePanitia) {
+      const isMatch = await bcrypt.compare(pin, p.pinHash);
+      if (isMatch) {
+        matchedUser = p;
+        // Simpan di cache 5 menit
+        pinVerificationCache.set(pin, { user: p, expiresAt: Date.now() + 5 * 60 * 1000 });
+        break;
+      }
     }
   }
 
@@ -101,8 +120,13 @@ authRouter.post("/login", async (c) => {
     accessToken,
     refreshToken,
     user: userPayload,
+    nama: userPayload.name,
+    role: userPayload.role,
   });
-});
+};
+
+authRouter.post("/login", handleLogin);
+authRouter.post("/verify-pin", handleLogin);
 
 // 2. POST /auth/refresh
 authRouter.post("/refresh", async (c) => {

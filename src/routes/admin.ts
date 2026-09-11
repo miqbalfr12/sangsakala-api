@@ -21,6 +21,7 @@ import { eq, and, desc, asc, sql, ilike, or } from "drizzle-orm";
 import Papa from "papaparse";
 import bcrypt from "bcryptjs";
 import { requireAuth } from "../middleware/jwt";
+import { clearPinCache } from "./auth";
 
 export const adminRouter = new Hono();
 
@@ -1082,6 +1083,9 @@ adminRouter.post("/sync-panitia", async (c) => {
       count++;
     }
 
+    // Invalidate PIN cache
+    clearPinCache();
+
     return c.json({
       success: true,
       message: `Sinkronisasi selesai. ${count} panitia terverifikasi dan aktif.`,
@@ -1702,6 +1706,9 @@ adminRouter.post("/users", async (c) => {
       },
     });
 
+    // Invalidate PIN cache
+    clearPinCache();
+
     return c.json({
       success: true,
       message: `User panitia "${newUser.name}" berhasil ditambahkan`,
@@ -1771,6 +1778,9 @@ adminRouter.patch("/users/:id", async (c) => {
       return c.json({ success: false, message: "Gagal memperbarui user panitia" }, 500);
     }
 
+    // Invalidate PIN cache
+    clearPinCache();
+
     // Audit Trail
     await db.insert(activityLogs).values({
       action: "update_panitia_user",
@@ -1812,6 +1822,9 @@ adminRouter.delete("/users/:id", async (c) => {
     }
 
     await db.delete(panitiaUsers).where(eq(panitiaUsers.id, id));
+
+    // Invalidate PIN cache
+    clearPinCache();
 
     // Audit Trail
     await db.insert(activityLogs).values({
