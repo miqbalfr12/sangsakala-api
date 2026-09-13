@@ -22,6 +22,7 @@ import Papa from "papaparse";
 import bcrypt from "bcryptjs";
 import { requireAuth } from "../middleware/jwt";
 import { clearPinCache } from "./auth";
+import { sortCategoriesCanonical } from "../lib/categoryOrder";
 
 export const adminRouter = new Hono();
 
@@ -65,14 +66,14 @@ adminRouter.get("/stats", async (c) => {
       .from(gasSyncLog)
       .where(eq(gasSyncLog.status, "FAILED"));
 
-    const rawCategories = await db.query.eventCategories.findMany({
-      orderBy: [asc(eventCategories.name)],
-    });
+    const rawCategories = await db.query.eventCategories.findMany();
 
-    const categories = rawCategories.map((cat) => ({
-      ...cat,
-      isOfficial: Boolean(cat.isOfficial) || cat.slug === "official" || cat.name.toLowerCase().includes("official"),
-    }));
+    const categories = sortCategoriesCanonical(
+      rawCategories.map((cat) => ({
+        ...cat,
+        isOfficial: Boolean(cat.isOfficial) || cat.slug === "official" || cat.name.toLowerCase().includes("official"),
+      }))
+    );
 
     return c.json({
       success: true,
@@ -1159,12 +1160,17 @@ adminRouter.patch("/categories/:id/settings", async (c) => {
     if (body.startGelombang !== undefined) updateData.startGelombang = Number(body.startGelombang);
 
     // Eliminasi
-    if (body.quotaEliminasi !== undefined) updateData.quotaEliminasi = Number(body.quotaEliminasi);
+    if (body.quotaEliminasi !== undefined || body.kuotaEliminasi !== undefined) {
+      const q = Number(body.quotaEliminasi ?? body.kuotaEliminasi);
+      updateData.quotaEliminasi = q;
+      updateData.kuotaEliminasi = q;
+    }
     if (body.rambahanEliminasi !== undefined) updateData.rambahanEliminasi = Number(body.rambahanEliminasi);
     if (body.arrowEliminasi !== undefined) updateData.arrowEliminasi = Number(body.arrowEliminasi);
     if (body.maxBantalanEliminasi !== undefined) updateData.maxBantalanEliminasi = Number(body.maxBantalanEliminasi);
     if (body.targetPerBantalanEliminasi !== undefined) updateData.targetPerBantalanEliminasi = Number(body.targetPerBantalanEliminasi);
     if (body.startBantalanEliminasi !== undefined) updateData.startBantalanEliminasi = Number(body.startBantalanEliminasi);
+    if (body.gelombangEliminasi !== undefined) updateData.gelombangEliminasi = Number(body.gelombangEliminasi);
 
     // Aduan
     if (body.quotaAduan !== undefined) updateData.quotaAduan = Number(body.quotaAduan);
@@ -1174,6 +1180,7 @@ adminRouter.patch("/categories/:id/settings", async (c) => {
     if (body.maxBantalanAduan !== undefined) updateData.maxBantalanAduan = Number(body.maxBantalanAduan);
     if (body.targetPerBantalanAduan !== undefined) updateData.targetPerBantalanAduan = Number(body.targetPerBantalanAduan);
     if (body.startBantalanAduan !== undefined) updateData.startBantalanAduan = Number(body.startBantalanAduan);
+    if (body.gelombangAduan !== undefined) updateData.gelombangAduan = Number(body.gelombangAduan);
 
     // Visibilitas
     if (body.showKualifikasi !== undefined) updateData.showKualifikasi = Boolean(body.showKualifikasi);
@@ -1239,6 +1246,80 @@ adminRouter.post("/gbt/override", async (c) => {
     });
 
     return c.json({ success: true, message: `Bantalan berhasil diubah menjadi ${label}` });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 5B. POST /admin/gbt/override/cancel
+// Kembalikan Posisi Atlet ke Mode Otomatis
+// ==========================================
+adminRouter.post("/gbt/override/cancel", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { pCatId } = body;
+
+    if (!pCatId) {
+      return c.json({ success: false, message: "Parameter pCatId dibutuhkan" }, 400);
+    }
+
+    const pCat = await db.query.participantCategories.findFirst({
+      where: eq(participantCategories.id, pCatId),
+    });
+
+    if (!pCat) {
+      return c.json({ success: false, message: "Data peserta tidak ditemukan" }, 404);
+    }
+
+    // Set kembali ke mode otomatis
+    await db
+      .update(participantCategories)
+      .set({
+        isGbtKualManual: false,
+      })
+      .where(eq(participantCategories.id, pCatId));
+
+    // Susun ulang secara otomatis agar posisinya terintegrasi padat
+    await autoPackCategoryGBT(pCat.categoryId);
+
+    await db.insert(activityLogs).values({
+      action: "gbt_cancel_manual_override",
+      userName: "Admin",
+      detail: { pCatId, categoryId: pCat.categoryId },
+    });
+
+    return c.json({
+      success: true,
+      message: "Manual override berhasil dibatalkan. Atlet telah disusun kembali secara otomatis.",
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 5C. POST /admin/gbt/override/reset-all/:categoryId
+// Reset Seluruh Override Manual pada Kategori ke Otomatis
+// ==========================================
+adminRouter.post("/gbt/override/reset-all/:categoryId", async (c) => {
+  try {
+    const categoryId = c.req.param("categoryId");
+
+    await db
+      .update(participantCategories)
+      .set({
+        isGbtKualManual: false,
+      })
+      .where(eq(participantCategories.categoryId, categoryId));
+
+    const count = await autoPackCategoryGBT(categoryId);
+
+    return c.json({
+      success: true,
+      message: `Semua override manual berhasil direset. ${count} atlet telah disusun ulang otomatis.`,
+      count,
+    });
   } catch (error: any) {
     return c.json({ success: false, message: error.message }, 500);
   }
@@ -1663,11 +1744,12 @@ adminRouter.get("/stages", async (c) => {
         penilaianAduan: eventCategories.penilaianAduan,
         isOfficial: eventCategories.isOfficial,
       })
-      .from(eventCategories)
-      .orderBy(asc(eventCategories.name));
+      .from(eventCategories);
 
-    const categories = rawCategories.filter(
-      (c) => !c.isOfficial && c.slug !== "official" && !c.name?.toLowerCase().includes("official")
+    const categories = sortCategoriesCanonical(
+      rawCategories.filter(
+        (c) => !c.isOfficial && c.slug !== "official" && !c.name?.toLowerCase().includes("official")
+      )
     );
 
     return c.json({ success: true, categories });
@@ -2115,4 +2197,1811 @@ adminRouter.delete("/users/:id", async (c) => {
     return c.json({ success: false, message: error.message }, 500);
   }
 });
+
+// ==========================================
+// 21. MANAJEMEN TAHAPAN: SHOOT-OFF, ELIMINASI, ADUAN & ANTI-COLLISION
+// ==========================================
+
+// 21A. GET /admin/rankings/shootoffs/:categoryId - Daftar atlet seri yang membutuhkan Shoot-Off
+adminRouter.get("/rankings/shootoffs/:categoryId", async (c) => {
+  try {
+    const categoryId = c.req.param("categoryId");
+    const tahap = c.req.query("tahap") || "KUALIFIKASI";
+
+    const catRankings = await db.query.rankings.findMany({
+      where: and(eq(rankings.categoryId, categoryId), eq(rankings.tahap, tahap)),
+      orderBy: [asc(rankings.rank)],
+    });
+
+    const allParts = await db.query.participants.findMany();
+    const partMap = new Map(allParts.map((p) => [p.id, p]));
+
+    // Kelompokkan atlet yang memiliki totalSkor, jmlPlus, jml6, jml5 identik
+    const tiedGroups: any[] = [];
+    let currentGroup: any[] = [];
+
+    for (let i = 0; i < catRankings.length; i++) {
+      const r = catRankings[i];
+      const next = i < catRankings.length - 1 ? catRankings[i + 1] : null;
+
+      const p = partMap.get(r.participantId);
+      const item = {
+        ...r,
+        participantName: p?.name || "-",
+        uniqueId: p?.uniqueId || "-",
+        kontingen: p?.kontingen || "-",
+      };
+
+      currentGroup.push(item);
+
+      const isSameAsNext =
+        next &&
+        next.totalSkor === r.totalSkor &&
+        next.jmlPlus === r.jmlPlus &&
+        next.jml6 === r.jml6 &&
+        next.jml5 === r.jml5;
+
+      if (!isSameAsNext) {
+        if (currentGroup.length > 1) {
+          tiedGroups.push([...currentGroup]);
+        }
+        currentGroup = [];
+      }
+    }
+
+    return c.json({
+      success: true,
+      tiedGroups,
+      totalTiedGroups: tiedGroups.length,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21B. POST /admin/rankings/shootoff - Simpan Hasil Shoot-Off & Kunci Posisi Rank Definitif
+adminRouter.post("/rankings/shootoff", async (c) => {
+  try {
+    const body = await c.req.json();
+    const {
+      categoryId,
+      tahap = "KUALIFIKASI",
+      participantAId,
+      participantBId,
+      scoreA,
+      scoreB,
+      closestToCenter, // "A" | "B" | null
+      winnerId,
+      notes = "",
+    } = body;
+
+    if (!categoryId || !participantAId || !participantBId || !winnerId) {
+      return c.json({ success: false, message: "Parameter tidak lengkap" }, 400);
+    }
+
+    // Ambil ranking kedua peserta
+    const rA = await db.query.rankings.findFirst({
+      where: and(
+        eq(rankings.categoryId, categoryId),
+        eq(rankings.tahap, tahap),
+        eq(rankings.participantId, participantAId)
+      ),
+    });
+
+    const rB = await db.query.rankings.findFirst({
+      where: and(
+        eq(rankings.categoryId, categoryId),
+        eq(rankings.tahap, tahap),
+        eq(rankings.participantId, participantBId)
+      ),
+    });
+
+    if (!rA || !rB) {
+      return c.json({ success: false, message: "Data ranking peserta tidak ditemukan" }, 404);
+    }
+
+    const minRank = Math.min(rA.rank, rB.rank);
+    const maxRank = Math.max(rA.rank, rB.rank);
+
+    const isAWinner = winnerId === participantAId;
+
+    // Update Peserta A
+    await db
+      .update(rankings)
+      .set({
+        rank: isAWinner ? minRank : maxRank,
+        shootoffScore: String(scoreA || ""),
+        shootoffClosest: closestToCenter === "A",
+        shootoffNotes: notes,
+        isShootoffDone: true,
+        isShootoffWinner: isAWinner,
+        needsShootoff: false,
+      })
+      .where(eq(rankings.id, rA.id));
+
+    // Update Peserta B
+    await db
+      .update(rankings)
+      .set({
+        rank: !isAWinner ? minRank : maxRank,
+        shootoffScore: String(scoreB || ""),
+        shootoffClosest: closestToCenter === "B",
+        shootoffNotes: notes,
+        isShootoffDone: true,
+        isShootoffWinner: !isAWinner,
+        needsShootoff: false,
+      })
+      .where(eq(rankings.id, rB.id));
+
+    // Audit Log
+    await db.insert(activityLogs).values({
+      action: "record_shootoff",
+      userName: "Admin",
+      detail: {
+        categoryId,
+        tahap,
+        participantAId,
+        participantBId,
+        scoreA,
+        scoreB,
+        winnerId,
+      },
+    });
+
+    return c.json({
+      success: true,
+      message: "Hasil Shoot-Off berhasil disimpan. Posisi ranking definitif telah diperbarui.",
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21C. GET /admin/gbt/eliminasi/preview/:categoryId - Simulasi G-BT Eliminasi & Smart Anti-Collision Engine
+adminRouter.get("/gbt/eliminasi/preview/:categoryId", async (c) => {
+  try {
+    const categoryId = c.req.param("categoryId");
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    const kuota = Number(c.req.query("kuota") ?? category.kuotaEliminasi ?? 32);
+    const gelombang = Number(c.req.query("gelombang") ?? category.gelombangEliminasi ?? 1);
+    const startBantalan = Number(c.req.query("startBantalan") ?? category.startBantalanEliminasi ?? 1);
+    const maxBantalan = Number(c.req.query("maxBantalan") ?? category.maxBantalanEliminasi ?? 50);
+
+    // 1. Pengecekan Khusus Kategori U9 (Hanya Kualifikasi)
+    const isU9 =
+      category.slug.toLowerCase().includes("u9") ||
+      category.name.toLowerCase().includes("u9") ||
+      kuota === 0;
+
+    if (isU9) {
+      return c.json({
+        success: true,
+        isNoEliminasi: true,
+        message: "Kategori U9 hanya memainkan babak Kualifikasi. Juara 1, 2, dan 3 langsung ditentukan dari Kualifikasi tanpa Eliminasi & Aduan.",
+        category: {
+          id: category.id,
+          name: category.name,
+          slug: category.slug,
+          kuotaEliminasi: 0,
+          gelombangEliminasi: gelombang,
+          startBantalanEliminasi: startBantalan,
+          isEliminasiLocked: true,
+        },
+        slots: [],
+        collisions: {
+          hasAthleteCollision: false,
+          hasButtCollision: false,
+          athleteCollisions: [],
+          buttCollisions: [],
+          canPublish: false,
+        },
+      });
+    }
+
+    // 2. Ambil ranking Kualifikasi teratas sesuai kuota lolos
+    const kualRankings = await db.query.rankings.findMany({
+      where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, "KUALIFIKASI")),
+      orderBy: [asc(rankings.rank)],
+      limit: kuota,
+    });
+
+    const allParts = await db.query.participants.findMany();
+    const partMap = new Map(allParts.map((p) => [p.id, p]));
+
+    const allPCats = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.categoryId, category.id),
+    });
+    const pCatMap = new Map(allPCats.map((pc) => [pc.participantId, pc]));
+
+    let qualifiedList: any[] = [];
+
+    if (kualRankings.length > 0) {
+      qualifiedList = kualRankings.map((rk) => {
+        const p = partMap.get(rk.participantId);
+        const pc = pCatMap.get(rk.participantId);
+        return {
+          pCatId: pc?.id || "",
+          participantId: rk.participantId,
+          uniqueId: p?.uniqueId || "-",
+          name: p?.name || "-",
+          kontingen: p?.kontingen || "-",
+          rank: rk.rank,
+          totalSkor: rk.totalSkor,
+          needsShootoff: rk.needsShootoff,
+          existingGbtLabel: pc?.gbtElimLabel || "",
+        };
+      });
+    } else {
+      // Jika belum ada skor kualifikasi (mode simulasi/persiapan), ambil peserta lunas teratas
+      const paidParts = allPCats.filter((pc) => pc.paymentStatus === "LUNAS").slice(0, kuota);
+      qualifiedList = paidParts.map((pc, idx) => {
+        const p = partMap.get(pc.participantId);
+        return {
+          pCatId: pc.id,
+          participantId: pc.participantId,
+          uniqueId: p?.uniqueId || "-",
+          name: p?.name || "-",
+          kontingen: p?.kontingen || "-",
+          rank: idx + 1,
+          totalSkor: 0,
+          needsShootoff: false,
+          existingGbtLabel: pc.gbtElimLabel || "",
+        };
+      });
+    }
+
+    // 3. Susun Formasi 2 Face Target per Bantalan (Target A & B)
+    const slots = qualifiedList.map((item, idx) => {
+      const buttOffset = Math.floor(idx / 2);
+      const buttNumber = startBantalan + buttOffset;
+      const targetFace = idx % 2 === 0 ? "A" : "B";
+      const label = `${gelombang}-${buttNumber}${targetFace}`;
+
+      return {
+        ...item,
+        gelombang,
+        bantalan: buttNumber,
+        target: targetFace,
+        label,
+      };
+    });
+
+    const activeButtsCount = Math.ceil(slots.length / 2);
+    const minButt = slots.length > 0 ? startBantalan : 0;
+    const maxButt = slots.length > 0 ? startBantalan + activeButtsCount - 1 : 0;
+
+    // 4. SMART ANTI-COLLISION ENGINE
+    const isExcludedCategory = (cat: any) =>
+      Boolean(cat.isOfficial) ||
+      cat.slug === "official" ||
+      cat.slug === "demo-template" ||
+      cat.name?.toLowerCase().includes("official") ||
+      cat.name?.toLowerCase().includes("simulasi") ||
+      cat.slug?.toLowerCase().includes("u9") ||
+      cat.name?.toLowerCase().includes("u9") ||
+      (cat.kuotaEliminasi !== null && cat.kuotaEliminasi === 0);
+
+    const otherCategories = await db.query.eventCategories.findMany({
+      where: and(
+        eq(eventCategories.eventId, category.eventId),
+        sql`${eventCategories.id} != ${category.id}`
+      ),
+    });
+
+    const waveCategories: Array<{
+      id: string;
+      name: string;
+      categoryName: string;
+      stage: "ELIMINASI" | "ADUAN" | "KUALIFIKASI";
+      slug: string;
+      startBantalan: number;
+      endBantalan: number;
+      buttsCount: number;
+      color?: string;
+    }> = [];
+
+    for (const oc of otherCategories) {
+      if (isExcludedCategory(oc)) continue;
+
+      // 1. Kategori lain yang bertanding di gelombang ini pada babak ELIMINASI
+      if ((oc.gelombangEliminasi || 1) === gelombang) {
+        const start = oc.startBantalanEliminasi || 1;
+        const count = Math.ceil((oc.kuotaEliminasi || 32) / 2);
+        const end = start + count - 1;
+        waveCategories.push({
+          id: oc.id,
+          name: `${oc.name} (Eliminasi)`,
+          categoryName: oc.name,
+          stage: "ELIMINASI",
+          slug: oc.slug,
+          startBantalan: start,
+          endBantalan: end,
+          buttsCount: count,
+          color: oc.slug?.includes("pi") || oc.name.toLowerCase().includes("putri")
+            ? "bg-pink-600 text-white border-pink-700"
+            : "bg-sky-600 text-white border-sky-700",
+        });
+      }
+
+      // 2. Kategori lain yang bertanding di gelombang ini pada babak ADUAN
+      if (oc.gelombangAduan === gelombang) {
+        const start = oc.startBantalanAduan || 1;
+        const count = Math.ceil((oc.quotaAduan || 16) / 2);
+        const end = start + count - 1;
+        waveCategories.push({
+          id: oc.id,
+          name: `${oc.name} (Aduan)`,
+          categoryName: oc.name,
+          stage: "ADUAN",
+          slug: oc.slug,
+          startBantalan: start,
+          endBantalan: end,
+          buttsCount: count,
+          color: "bg-purple-600 text-white border-purple-700",
+        });
+      }
+    }
+
+    const buttCollisions: any[] = [];
+    const athleteCollisions: any[] = [];
+
+    // 4A. Pengecekan Bentrok Bantalan Fisik terhadap data denah riil
+    for (const wc of waveCategories) {
+      if (minButt <= wc.endBantalan && maxButt >= wc.startBantalan && activeButtsCount > 0) {
+        const overlapStart = Math.max(minButt, wc.startBantalan);
+        const overlapEnd = Math.min(maxButt, wc.endBantalan);
+        buttCollisions.push({
+          categoryA: category.name,
+          categoryB: wc.name,
+          gelombang,
+          overlapRange: `${overlapStart} - ${overlapEnd}`,
+          message: `Bantalan ${overlapStart}-${overlapEnd} di Gelombang ${gelombang} terpakai ganda oleh "${category.name}" dan "${wc.name}".`,
+        });
+      }
+    }
+
+    // 4B. Pengecekan Bentrok Atlet Ganda (Cross-Category Double Booking)
+    // Ambil peserta yang lolos kualifikasi/kuota eliminasi di kategori lain pada gelombang yang sama
+    const otherCatsSameWave = otherCategories.filter(
+      (oc) => (oc.gelombangEliminasi || 1) === gelombang && !isExcludedCategory(oc)
+    );
+    for (const oc of otherCatsSameWave) {
+      const ocRankings = await db.query.rankings.findMany({
+        where: and(eq(rankings.categoryId, oc.id), eq(rankings.tahap, "KUALIFIKASI")),
+        orderBy: [asc(rankings.rank)],
+        limit: oc.kuotaEliminasi || 32,
+      });
+
+      let ocQualifiedPartIds = new Set<string>();
+      if (ocRankings.length > 0) {
+        ocQualifiedPartIds = new Set(ocRankings.map((r) => r.participantId));
+      } else {
+        const ocPCats = await db.query.participantCategories.findMany({
+          where: and(eq(participantCategories.categoryId, oc.id), eq(participantCategories.paymentStatus, "LUNAS")),
+          limit: oc.kuotaEliminasi || 32,
+        });
+        ocQualifiedPartIds = new Set(ocPCats.map((pc) => pc.participantId));
+      }
+
+      for (const slot of slots) {
+        if (ocQualifiedPartIds.has(slot.participantId)) {
+          athleteCollisions.push({
+            participantId: slot.participantId,
+            name: slot.name,
+            athleteName: slot.name,
+            uniqueId: slot.uniqueId,
+            kontingen: slot.kontingen,
+            categoryA: category.name,
+            categoryB: oc.name,
+            otherCategoryName: oc.name,
+            gelombang,
+            reason: `Bentrok dengan kategori ${oc.name}`,
+            message: `Atlet "${slot.name}" (${slot.kontingen}) bertanding di "${category.name}" dan "${oc.name}" pada Gelombang ${gelombang}. Atlet tidak dapat bertanding di dua bantalan serentak.`,
+          });
+        }
+      }
+    }
+
+    const hasAthleteCollision = athleteCollisions.length > 0;
+    const hasButtCollision = buttCollisions.length > 0;
+    const canPublish = !hasAthleteCollision && !hasButtCollision && slots.length > 0;
+
+    return c.json({
+      success: true,
+      category: {
+        id: category.id,
+        name: category.name,
+        slug: category.slug,
+        kuotaEliminasi: kuota,
+        gelombangEliminasi: gelombang,
+        startBantalanEliminasi: startBantalan,
+        maxBantalanEliminasi: maxBantalan,
+        isEliminasiLocked: category.isEliminasiLocked,
+      },
+      slots,
+      minButt,
+      maxButt,
+      activeButtsCount,
+      waveCategories,
+      collisions: {
+        hasAthleteCollision,
+        hasButtCollision,
+        athleteCollisions,
+        buttCollisions,
+        canPublish,
+      },
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21C2. POST /admin/gbt/eliminasi/draft - Simpan Konfigurasi Draft Eliminasi (Tanpa Rilis / Tetap Draft)
+adminRouter.post("/gbt/eliminasi/draft", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { categoryId, kuota = 32, gelombang = 1, startBantalan = 1 } = body;
+
+    if (!categoryId) {
+      return c.json({ success: false, message: "Parameter categoryId dibutuhkan" }, 400);
+    }
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    // 1. Update konfigurasi kategori (Tetap terkunci / Draft)
+    await db
+      .update(eventCategories)
+      .set({
+        kuotaEliminasi: Number(kuota),
+        quotaEliminasi: Number(kuota),
+        gelombangEliminasi: Number(gelombang),
+        startBantalanEliminasi: Number(startBantalan),
+      })
+      .where(eq(eventCategories.id, category.id));
+
+    // 2. Simpan alokasi slot peserta di DB (tetap DRAFT / gembok terkunci)
+    const kualRankings = await db.query.rankings.findMany({
+      where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, "KUALIFIKASI")),
+      orderBy: [asc(rankings.rank)],
+      limit: Number(kuota),
+    });
+
+    const allPCats = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.categoryId, category.id),
+      orderBy: [
+        asc(participantCategories.gelombangKual),
+        asc(participantCategories.bantalanKual),
+        asc(participantCategories.targetKual),
+        asc(participantCategories.createdAt),
+      ],
+    });
+    const pCatMap = new Map(allPCats.map((pc) => [pc.participantId, pc]));
+
+    let targetParticipants: { participantId: string; pCatId: string }[] = [];
+    if (kualRankings.length > 0) {
+      targetParticipants = kualRankings.map((rk) => ({
+        participantId: rk.participantId,
+        pCatId: pCatMap.get(rk.participantId)?.id || "",
+      }));
+    } else {
+      const paidParts = allPCats.filter((pc) => pc.paymentStatus === "LUNAS").slice(0, Number(kuota));
+      targetParticipants = paidParts.map((pc) => ({
+        participantId: pc.participantId,
+        pCatId: pc.id,
+      }));
+    }
+
+    // Reset status eliminasi peserta di kategori ini
+    for (const pc of allPCats) {
+      await db
+        .update(participantCategories)
+        .set({ isPassEliminasi: false })
+        .where(eq(participantCategories.id, pc.id));
+    }
+
+    // Tetapkan G-BT Eliminasi untuk peserta
+    for (let i = 0; i < targetParticipants.length; i++) {
+      const item = targetParticipants[i];
+      if (!item.pCatId) continue;
+
+      const buttNum = Number(startBantalan) + Math.floor(i / 2);
+      const face = i % 2 === 0 ? "A" : "B";
+      const label = `${gelombang}-${buttNum}${face}`;
+
+      await db
+        .update(participantCategories)
+        .set({
+          isPassEliminasi: true,
+          gelombangElim: Number(gelombang),
+          bantalanElim: buttNum,
+          targetElim: face,
+          gbtElimLabel: label,
+        })
+        .where(eq(participantCategories.id, item.pCatId));
+    }
+
+    return c.json({
+      success: true,
+      message: `Draft alokasi Eliminasi untuk "${category.name}" (${targetParticipants.length} peserta) berhasil disimpan! (Status: DRAFT)`,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21D. POST /admin/gbt/eliminasi/publish - Rilis Resmi G-BT Eliminasi (Buka Gembok)
+adminRouter.post("/gbt/eliminasi/publish", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { categoryId, kuota = 32, gelombang = 1, startBantalan = 1, force = false } = body;
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    if (category.slug.toLowerCase().includes("u9") || kuota === 0) {
+      return c.json({ success: false, message: "Kategori U9 tidak memiliki babak eliminasi" }, 400);
+    }
+
+    // Ambil ranking Kualifikasi teratas
+    const kualRankings = await db.query.rankings.findMany({
+      where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, "KUALIFIKASI")),
+      orderBy: [asc(rankings.rank)],
+      limit: Number(kuota),
+    });
+
+    const allPCats = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.categoryId, category.id),
+    });
+    const pCatMap = new Map(allPCats.map((pc) => [pc.participantId, pc]));
+
+    let targetParticipants: { participantId: string; pCatId: string }[] = [];
+
+    if (kualRankings.length > 0) {
+      targetParticipants = kualRankings.map((rk) => ({
+        participantId: rk.participantId,
+        pCatId: pCatMap.get(rk.participantId)?.id || "",
+      }));
+    } else {
+      const paidParts = allPCats.filter((pc) => pc.paymentStatus === "LUNAS").slice(0, Number(kuota));
+      targetParticipants = paidParts.map((pc) => ({
+        participantId: pc.participantId,
+        pCatId: pc.id,
+      }));
+    }
+
+    // Pengecekan Bentrok Atlet jika tidak dipaksa (force: false)
+    if (!force) {
+      const isExcludedCategory = (cat: any) =>
+        Boolean(cat.isOfficial) ||
+        cat.slug === "official" ||
+        cat.slug === "demo-template" ||
+        cat.name?.toLowerCase().includes("official") ||
+        cat.slug?.toLowerCase().includes("u9") ||
+        cat.name?.toLowerCase().includes("u9");
+
+      const allOtherCats = await db.query.eventCategories.findMany({
+        where: and(
+          eq(eventCategories.eventId, category.eventId),
+          sql`${eventCategories.id} != ${category.id}`,
+          eq(eventCategories.gelombangEliminasi, Number(gelombang))
+        ),
+      });
+
+      const otherCategories = allOtherCats.filter((oc) => !isExcludedCategory(oc));
+
+      for (const oc of otherCategories) {
+        const ocPCats = await db.query.participantCategories.findMany({
+          where: and(eq(participantCategories.categoryId, oc.id), eq(participantCategories.isPassEliminasi, true)),
+        });
+        const ocPartIds = new Set(ocPCats.map((pc) => pc.participantId));
+
+        for (const tp of targetParticipants) {
+          if (ocPartIds.has(tp.participantId)) {
+            const p = await db.query.participants.findFirst({ where: eq(participants.id, tp.participantId) });
+            return c.json({
+              success: false,
+              message: `BENTROK ATLET GANDA! Atlet "${p?.name || tp.participantId}" juga lolos di kategori "${oc.name}" pada Gelombang ${gelombang}. Atlet tidak bisa menembak di dua bantalan serentak! Pisahkan salah satu kategori ke gelombang lain.`,
+            }, 400);
+          }
+        }
+      }
+    }
+
+    // Update konfigurasi kategori
+    await db
+      .update(eventCategories)
+      .set({
+        kuotaEliminasi: Number(kuota),
+        quotaEliminasi: Number(kuota),
+        gelombangEliminasi: Number(gelombang),
+        startBantalanEliminasi: Number(startBantalan),
+        isEliminasiLocked: false, // BUKA GEMBOK
+        showEliminasi: true,
+      })
+      .where(eq(eventCategories.id, category.id));
+
+    // Reset status eliminasi seluruh peserta di kategori ini terlebih dahulu
+    for (const pc of allPCats) {
+      await db
+        .update(participantCategories)
+        .set({ isPassEliminasi: false })
+        .where(eq(participantCategories.id, pc.id));
+    }
+
+    // Tetapkan G-BT Eliminasi untuk peserta yang lolos (2 target per bantalan: A & B)
+    for (let i = 0; i < targetParticipants.length; i++) {
+      const item = targetParticipants[i];
+      if (!item.pCatId) continue;
+
+      const buttNum = Number(startBantalan) + Math.floor(i / 2);
+      const face = i % 2 === 0 ? "A" : "B";
+      const label = `${gelombang}-${buttNum}${face}`;
+
+      await db
+        .update(participantCategories)
+        .set({
+          isPassEliminasi: true,
+          gelombangElim: Number(gelombang),
+          bantalanElim: buttNum,
+          targetElim: face,
+          gbtElimLabel: label,
+        })
+        .where(eq(participantCategories.id, item.pCatId));
+    }
+
+    // Audit Log
+    await db.insert(activityLogs).values({
+      action: "publish_gbt_eliminasi",
+      userName: "Admin",
+      detail: {
+        categoryId: category.id,
+        categoryName: category.name,
+        kuota,
+        gelombang,
+        startBantalan,
+        totalQualified: targetParticipants.length,
+      },
+    });
+
+    return c.json({
+      success: true,
+      message: `Formasi G-BT Eliminasi kategori "${category.name}" berhasil dibuka dan dirilis resmi! (${targetParticipants.length} atlet lolos).`,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21E. POST /admin/gbt/eliminasi/lock - Kunci Kembali G-BT Eliminasi (Status: DRAFT)
+adminRouter.post("/gbt/eliminasi/lock", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { categoryId } = body;
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    await db
+      .update(eventCategories)
+      .set({
+        isEliminasiLocked: true,
+        showEliminasi: false,
+      })
+      .where(eq(eventCategories.id, category.id));
+
+    return c.json({
+      success: true,
+      message: `Tahapan Eliminasi kategori "${category.name}" berhasil dikunci kembali (Status: DRAFT). Data di halaman penampil skor publik disembunyikan.`,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+interface AduanMatchPlan {
+  matchNumber: number;
+  round: string;
+  roundKey: "r16" | "r8" | "r4" | "final" | "j3";
+  gelombang: number;
+  bantalan: number;
+  targetFaceA: string;
+  targetFaceB: string;
+  slotLabel: string;
+  seedA: number | null;
+  seedB: number | null;
+  feederA: string;
+  feederB: string;
+  participantA: { id: string; name: string; kontingen: string; uniqueId?: string } | null;
+  participantB: { id: string; name: string; kontingen: string; uniqueId?: string } | null;
+  scoreA?: number | null;
+  scoreB?: number | null;
+  winnerId?: string | null;
+  status?: string;
+}
+
+interface AduanRoundPlan {
+  id: string; // "r16", "r8", "r4", "final"
+  title: string;
+  shortTitle: string;
+  matchesCount: number;
+  buttsCount: number;
+  startBantalan: number;
+  endBantalan: number;
+  matches: AduanMatchPlan[];
+}
+
+function buildAduanRoundsPlan(
+  quotaAduan: number,
+  gelombang: number,
+  startBantalan: number,
+  sourceParticipants: any[],
+  existingMatches: any[] = []
+): { rounds: AduanRoundPlan[]; matches: AduanMatchPlan[]; activeButts: number } {
+  // Standar turnamen FESPATI adalah 16 Besar (fallback ke 16 jika kuota 32 atau lainnya)
+  const baganSize = [4, 8].includes(quotaAduan) ? quotaAduan : 16;
+  const existingMap = new Map(existingMatches.map((m) => [m.matchNumber, m]));
+  const partMap = new Map(sourceParticipants.filter(Boolean).map((p) => [p.id, p]));
+
+  const rounds: AduanRoundPlan[] = [];
+  const allMatches: AduanMatchPlan[] = [];
+
+  if (baganSize === 16) {
+    // 1. Babak 1/8 (16 Besar) - 8 Matches
+    const r16Pairings = [
+      { m: 1, sA: 1, sB: 16 },
+      { m: 2, sA: 8, sB: 9 },
+      { m: 3, sA: 4, sB: 13 },
+      { m: 4, sA: 5, sB: 12 },
+      { m: 5, sA: 2, sB: 15 },
+      { m: 6, sA: 7, sB: 10 },
+      { m: 7, sA: 3, sB: 14 },
+      { m: 8, sA: 6, sB: 11 },
+    ];
+
+    const r16Matches: AduanMatchPlan[] = r16Pairings.map((pair, idx) => {
+      const buttNum = startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const pA = ex?.participantAId ? partMap.get(ex.participantAId) || sourceParticipants[pair.sA - 1] : sourceParticipants[pair.sA - 1] || null;
+      const pB = ex?.participantBId ? partMap.get(ex.participantBId) || sourceParticipants[pair.sB - 1] : sourceParticipants[pair.sB - 1] || null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Babak 1/8",
+        roundKey: "r16",
+        gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        seedA: pair.sA,
+        seedB: pair.sB,
+        feederA: `Seed #${pair.sA}`,
+        feederB: `Seed #${pair.sB}`,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r16",
+      title: "Babak 1/8 (16 Besar)",
+      shortTitle: "16 Besar",
+      matchesCount: 8,
+      buttsCount: 8,
+      startBantalan,
+      endBantalan: startBantalan + 7,
+      matches: r16Matches,
+    });
+
+    // 2. Perempat Final (8 Besar) - 4 Matches (M9 - M12)
+    const r8Pairings = [
+      { m: 9, fA: "Pemenang M1", fB: "Pemenang M2", feederM1: 1, feederM2: 2 },
+      { m: 10, fA: "Pemenang M3", fB: "Pemenang M4", feederM1: 3, feederM2: 4 },
+      { m: 11, fA: "Pemenang M5", fB: "Pemenang M6", feederM1: 5, feederM2: 6 },
+      { m: 12, fA: "Pemenang M7", fB: "Pemenang M8", feederM1: 7, feederM2: 8 },
+    ];
+
+    const r8Matches: AduanMatchPlan[] = r8Pairings.map((pair, idx) => {
+      const buttNum = startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const m1Ex = existingMap.get(pair.feederM1);
+      const m2Ex = existingMap.get(pair.feederM2);
+
+      const pA = ex?.participantAId
+        ? partMap.get(ex.participantAId)
+        : m1Ex?.winnerId
+        ? partMap.get(m1Ex.winnerId)
+        : null;
+
+      const pB = ex?.participantBId
+        ? partMap.get(ex.participantBId)
+        : m2Ex?.winnerId
+        ? partMap.get(m2Ex.winnerId)
+        : null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Perempat Final",
+        roundKey: "r8",
+        gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        seedA: null,
+        seedB: null,
+        feederA: pair.fA,
+        feederB: pair.fB,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r8",
+      title: "Perempat Final (8 Besar)",
+      shortTitle: "8 Besar",
+      matchesCount: 4,
+      buttsCount: 4,
+      startBantalan,
+      endBantalan: startBantalan + 3,
+      matches: r8Matches,
+    });
+
+    // 3. Semifinal (4 Besar) - 2 Matches (M13 - M14)
+    const r4Pairings = [
+      { m: 13, fA: "Pemenang M9", fB: "Pemenang M10", feederM1: 9, feederM2: 10 },
+      { m: 14, fA: "Pemenang M11", fB: "Pemenang M12", feederM1: 11, feederM2: 12 },
+    ];
+
+    const r4Matches: AduanMatchPlan[] = r4Pairings.map((pair, idx) => {
+      const buttNum = startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const m1Ex = existingMap.get(pair.feederM1);
+      const m2Ex = existingMap.get(pair.feederM2);
+
+      const pA = ex?.participantAId
+        ? partMap.get(ex.participantAId)
+        : m1Ex?.winnerId
+        ? partMap.get(m1Ex.winnerId)
+        : null;
+
+      const pB = ex?.participantBId
+        ? partMap.get(ex.participantBId)
+        : m2Ex?.winnerId
+        ? partMap.get(m2Ex.winnerId)
+        : null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Semifinal",
+        roundKey: "r4",
+        gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        seedA: null,
+        seedB: null,
+        feederA: pair.fA,
+        feederB: pair.fB,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r4",
+      title: "Semifinal (4 Besar)",
+      shortTitle: "Semifinal",
+      matchesCount: 2,
+      buttsCount: 2,
+      startBantalan,
+      endBantalan: startBantalan + 1,
+      matches: r4Matches,
+    });
+
+    // 4. Final & Perebutan Juara 3 (2 Besar) - 2 Matches (M15 - M16)
+    const ex13 = existingMap.get(13);
+    const ex14 = existingMap.get(14);
+    const loser13 = ex13?.status === "DONE" && ex13?.winnerId
+      ? (ex13.winnerId === ex13.participantAId ? ex13.participantBId : ex13.participantAId)
+      : null;
+    const loser14 = ex14?.status === "DONE" && ex14?.winnerId
+      ? (ex14.winnerId === ex14.participantAId ? ex14.participantBId : ex14.participantAId)
+      : null;
+
+    const ex15 = existingMap.get(15);
+    const p15A = ex15?.participantAId ? partMap.get(ex15.participantAId) : loser13 ? partMap.get(loser13) : null;
+    const p15B = ex15?.participantBId ? partMap.get(ex15.participantBId) : loser14 ? partMap.get(loser14) : null;
+
+    const m15: AduanMatchPlan = {
+      matchNumber: 15,
+      round: "Perebutan Juara 3",
+      roundKey: "j3",
+      gelombang,
+      bantalan: startBantalan,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${gelombang}-${startBantalan} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Kalah Semifinal 1 (M13)",
+      feederB: "Kalah Semifinal 2 (M14)",
+      participantA: p15A ? { id: p15A.id, name: p15A.name, kontingen: p15A.kontingen, uniqueId: p15A.uniqueId } : null,
+      participantB: p15B ? { id: p15B.id, name: p15B.name, kontingen: p15B.kontingen, uniqueId: p15B.uniqueId } : null,
+      scoreA: ex15?.scoreA ?? null,
+      scoreB: ex15?.scoreB ?? null,
+      winnerId: ex15?.winnerId ?? null,
+      status: ex15?.status ?? "PENDING",
+    };
+
+    const ex16 = existingMap.get(16);
+    const p16A = ex16?.participantAId ? partMap.get(ex16.participantAId) : ex13?.winnerId ? partMap.get(ex13.winnerId) : null;
+    const p16B = ex16?.participantBId ? partMap.get(ex16.participantBId) : ex14?.winnerId ? partMap.get(ex14.winnerId) : null;
+
+    const m16: AduanMatchPlan = {
+      matchNumber: 16,
+      round: "Final Emas (Juara 1 & 2)",
+      roundKey: "final",
+      gelombang,
+      bantalan: startBantalan + 1,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${gelombang}-${startBantalan + 1} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Pemenang Semifinal 1 (M13)",
+      feederB: "Pemenang Semifinal 2 (M14)",
+      participantA: p16A ? { id: p16A.id, name: p16A.name, kontingen: p16A.kontingen, uniqueId: p16A.uniqueId } : null,
+      participantB: p16B ? { id: p16B.id, name: p16B.name, kontingen: p16B.kontingen, uniqueId: p16B.uniqueId } : null,
+      scoreA: ex16?.scoreA ?? null,
+      scoreB: ex16?.scoreB ?? null,
+      winnerId: ex16?.winnerId ?? null,
+      status: ex16?.status ?? "PENDING",
+    };
+
+    allMatches.push(m15, m16);
+
+    rounds.push({
+      id: "final",
+      title: "Final & Perebutan Juara 3",
+      shortTitle: "Final & Juara 3",
+      matchesCount: 2,
+      buttsCount: 2,
+      startBantalan,
+      endBantalan: startBantalan + 1,
+      matches: [m15, m16],
+    });
+  } else if (baganSize === 8) {
+    // 8 Besar implementation
+    const r8Pairings = [
+      { m: 1, sA: 1, sB: 8 },
+      { m: 2, sA: 4, sB: 5 },
+      { m: 3, sA: 2, sB: 7 },
+      { m: 4, sA: 3, sB: 6 },
+    ];
+    const r8Matches: AduanMatchPlan[] = r8Pairings.map((pair, idx) => {
+      const buttNum = startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const pA = ex?.participantAId ? partMap.get(ex.participantAId) || sourceParticipants[pair.sA - 1] : sourceParticipants[pair.sA - 1] || null;
+      const pB = ex?.participantBId ? partMap.get(ex.participantBId) || sourceParticipants[pair.sB - 1] : sourceParticipants[pair.sB - 1] || null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Perempat Final",
+        roundKey: "r8",
+        gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        seedA: pair.sA,
+        seedB: pair.sB,
+        feederA: `Seed #${pair.sA}`,
+        feederB: `Seed #${pair.sB}`,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r8",
+      title: "Perempat Final (8 Besar)",
+      shortTitle: "8 Besar",
+      matchesCount: 4,
+      buttsCount: 4,
+      startBantalan,
+      endBantalan: startBantalan + 3,
+      matches: r8Matches,
+    });
+
+    const r4Pairings = [
+      { m: 5, fA: "Pemenang M1", fB: "Pemenang M2", feederM1: 1, feederM2: 2 },
+      { m: 6, fA: "Pemenang M3", fB: "Pemenang M4", feederM1: 3, feederM2: 4 },
+    ];
+    const r4Matches: AduanMatchPlan[] = r4Pairings.map((pair, idx) => {
+      const buttNum = startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const m1Ex = existingMap.get(pair.feederM1);
+      const m2Ex = existingMap.get(pair.feederM2);
+      const pA = ex?.participantAId ? partMap.get(ex.participantAId) : m1Ex?.winnerId ? partMap.get(m1Ex.winnerId) : null;
+      const pB = ex?.participantBId ? partMap.get(ex.participantBId) : m2Ex?.winnerId ? partMap.get(m2Ex.winnerId) : null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Semifinal",
+        roundKey: "r4",
+        gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        seedA: null,
+        seedB: null,
+        feederA: pair.fA,
+        feederB: pair.fB,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r4",
+      title: "Semifinal (4 Besar)",
+      shortTitle: "Semifinal",
+      matchesCount: 2,
+      buttsCount: 2,
+      startBantalan,
+      endBantalan: startBantalan + 1,
+      matches: r4Matches,
+    });
+
+    const ex5 = existingMap.get(5);
+    const ex6 = existingMap.get(6);
+    const loser5 = ex5?.status === "DONE" && ex5?.winnerId ? (ex5.winnerId === ex5.participantAId ? ex5.participantBId : ex5.participantAId) : null;
+    const loser6 = ex6?.status === "DONE" && ex6?.winnerId ? (ex6.winnerId === ex6.participantAId ? ex6.participantBId : ex6.participantAId) : null;
+
+    const ex7 = existingMap.get(7);
+    const p7A = ex7?.participantAId ? partMap.get(ex7.participantAId) : loser5 ? partMap.get(loser5) : null;
+    const p7B = ex7?.participantBId ? partMap.get(ex7.participantBId) : loser6 ? partMap.get(loser6) : null;
+
+    const m7: AduanMatchPlan = {
+      matchNumber: 7,
+      round: "Perebutan Juara 3",
+      roundKey: "j3",
+      gelombang,
+      bantalan: startBantalan,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${gelombang}-${startBantalan} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Kalah Semifinal 1 (M5)",
+      feederB: "Kalah Semifinal 2 (M6)",
+      participantA: p7A ? { id: p7A.id, name: p7A.name, kontingen: p7A.kontingen, uniqueId: p7A.uniqueId } : null,
+      participantB: p7B ? { id: p7B.id, name: p7B.name, kontingen: p7B.kontingen, uniqueId: p7B.uniqueId } : null,
+      scoreA: ex7?.scoreA ?? null,
+      scoreB: ex7?.scoreB ?? null,
+      winnerId: ex7?.winnerId ?? null,
+      status: ex7?.status ?? "PENDING",
+    };
+
+    const ex8 = existingMap.get(8);
+    const p8A = ex8?.participantAId ? partMap.get(ex8.participantAId) : ex5?.winnerId ? partMap.get(ex5.winnerId) : null;
+    const p8B = ex8?.participantBId ? partMap.get(ex8.participantBId) : ex6?.winnerId ? partMap.get(ex6.winnerId) : null;
+
+    const m8: AduanMatchPlan = {
+      matchNumber: 8,
+      round: "Final Emas (Juara 1 & 2)",
+      roundKey: "final",
+      gelombang,
+      bantalan: startBantalan + 1,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${gelombang}-${startBantalan + 1} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Pemenang Semifinal 1 (M5)",
+      feederB: "Pemenang Semifinal 2 (M6)",
+      participantA: p8A ? { id: p8A.id, name: p8A.name, kontingen: p8A.kontingen, uniqueId: p8A.uniqueId } : null,
+      participantB: p8B ? { id: p8B.id, name: p8B.name, kontingen: p8B.kontingen, uniqueId: p8B.uniqueId } : null,
+      scoreA: ex8?.scoreA ?? null,
+      scoreB: ex8?.scoreB ?? null,
+      winnerId: ex8?.winnerId ?? null,
+      status: ex8?.status ?? "PENDING",
+    };
+
+    allMatches.push(m7, m8);
+    rounds.push({
+      id: "final",
+      title: "Final & Perebutan Juara 3",
+      shortTitle: "Final & Juara 3",
+      matchesCount: 2,
+      buttsCount: 2,
+      startBantalan,
+      endBantalan: startBantalan + 1,
+      matches: [m7, m8],
+    });
+  }
+
+  const activeButts = Math.max(...rounds.map((r) => r.buttsCount), 0);
+  return { rounds, matches: allMatches, activeButts };
+}
+
+async function syncCategoryAduanMatches(
+  category: any,
+  gelombang: number,
+  startBantalan: number,
+  quotaAduan: number = 16
+) {
+  const elimRankings = await db.query.rankings.findMany({
+    where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, "ELIMINASI")),
+    orderBy: [asc(rankings.rank)],
+    limit: quotaAduan,
+  });
+
+  const kualRankings = await db.query.rankings.findMany({
+    where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, "KUALIFIKASI")),
+    orderBy: [asc(rankings.rank)],
+    limit: quotaAduan,
+  });
+
+  const elimPCats = await db.query.participantCategories.findMany({
+    where: and(
+      eq(participantCategories.categoryId, category.id),
+      eq(participantCategories.isPassEliminasi, true)
+    ),
+    orderBy: [
+      asc(participantCategories.bantalanElim),
+      asc(participantCategories.targetElim),
+    ],
+    limit: quotaAduan,
+  });
+
+  const paidPCats = await db.query.participantCategories.findMany({
+    where: and(
+      eq(participantCategories.categoryId, category.id),
+      eq(participantCategories.paymentStatus, "LUNAS")
+    ),
+    orderBy: [
+      asc(participantCategories.gelombangKual),
+      asc(participantCategories.bantalanKual),
+      asc(participantCategories.targetKual),
+    ],
+    limit: quotaAduan,
+  });
+
+  const allParts = await db.query.participants.findMany();
+  const partMap = new Map(allParts.map((p) => [p.id, p]));
+
+  let sourceParticipants: (typeof allParts[0] | null)[] = [];
+  if (elimRankings.length > 0) {
+    sourceParticipants = elimRankings.map((r) => partMap.get(r.participantId) || null);
+  } else if (kualRankings.length > 0) {
+    sourceParticipants = kualRankings.map((r) => partMap.get(r.participantId) || null);
+  } else if (elimPCats.length > 0) {
+    sourceParticipants = elimPCats.map((pc) => partMap.get(pc.participantId) || null);
+  } else {
+    sourceParticipants = paidPCats.map((pc) => partMap.get(pc.participantId) || null);
+  }
+
+  const existingMatches = await db.query.aduanMatches.findMany({
+    where: eq(aduanMatches.categoryId, category.id),
+    orderBy: [asc(aduanMatches.matchNumber)],
+  });
+
+  const plan = buildAduanRoundsPlan(quotaAduan, gelombang, startBantalan, sourceParticipants, existingMatches);
+
+  for (const m of plan.matches) {
+    const existing = existingMatches.find((em) => em.matchNumber === m.matchNumber);
+    const pAId = m.participantA?.id || null;
+    const pBId = m.participantB?.id || null;
+
+    if (existing) {
+      await db
+        .update(aduanMatches)
+        .set({
+          round: m.round,
+          slotLabel: m.slotLabel,
+          gelombang: m.gelombang,
+          bantalan: m.bantalan,
+          targetFaceA: m.targetFaceA,
+          targetFaceB: m.targetFaceB,
+          ...(pAId && !existing.participantAId ? { participantAId: pAId } : {}),
+          ...(pBId && !existing.participantBId ? { participantBId: pBId } : {}),
+        })
+        .where(eq(aduanMatches.id, existing.id));
+    } else {
+      await db.insert(aduanMatches).values({
+        eventId: category.eventId,
+        categoryId: category.id,
+        round: m.round,
+        matchNumber: m.matchNumber,
+        slotLabel: m.slotLabel,
+        gelombang: m.gelombang,
+        bantalan: m.bantalan,
+        targetFaceA: m.targetFaceA,
+        targetFaceB: m.targetFaceB,
+        participantAId: pAId,
+        participantBId: pBId,
+        status: "PENDING",
+      });
+    }
+  }
+
+  // Update participantCategories for Round 1 athletes
+  const round1 = plan.rounds[0];
+  if (round1) {
+    for (const m of round1.matches) {
+      if (m.participantA?.id) {
+        await db
+          .update(participantCategories)
+          .set({
+            isPassAduan: true,
+            seedAduan: m.seedA,
+            gelombangAduan: m.gelombang,
+            bantalanAduan: m.bantalan,
+            targetAduan: m.targetFaceA,
+            gbtAduanLabel: `${m.gelombang}-${m.bantalan}${m.targetFaceA}`,
+          })
+          .where(
+            and(
+              eq(participantCategories.categoryId, category.id),
+              eq(participantCategories.participantId, m.participantA.id)
+            )
+          );
+      }
+
+      if (m.participantB?.id) {
+        await db
+          .update(participantCategories)
+          .set({
+            isPassAduan: true,
+            seedAduan: m.seedB,
+            gelombangAduan: m.gelombang,
+            bantalanAduan: m.bantalan,
+            targetAduan: m.targetFaceB,
+            gbtAduanLabel: `${m.gelombang}-${m.bantalan}${m.targetFaceB}`,
+          })
+          .where(
+            and(
+              eq(participantCategories.categoryId, category.id),
+              eq(participantCategories.participantId, m.participantB.id)
+            )
+          );
+      }
+    }
+  }
+
+  return plan;
+}
+
+// 21F. GET /admin/gbt/aduan/preview/:categoryId - Simulasi Bagan & Bantalan Aduan 1v1
+adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
+  try {
+    const categoryId = c.req.param("categoryId");
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    const isU9 =
+      category.slug.toLowerCase().includes("u9") ||
+      category.name.toLowerCase().includes("u9");
+
+    if (isU9) {
+      return c.json({
+        success: true,
+        isNoAduan: true,
+        message: "Kategori U9 langsung selesai di Kualifikasi (tanpa babak Aduan).",
+        matches: [],
+        rounds: [],
+        collisions: { hasAthleteCollision: false, hasButtCollision: false, athleteCollisions: [], buttCollisions: [], canPublish: false },
+      });
+    }
+
+    const gelombang = Number(c.req.query("gelombang") ?? category.gelombangAduan ?? 1);
+    const startBantalan = Number(c.req.query("startBantalan") ?? category.startBantalanAduan ?? 1);
+    const quotaAduan = [4, 8].includes(Number(category.quotaAduan))
+      ? Number(category.quotaAduan)
+      : 16;
+
+    // Ambil peserta lolos ke aduan
+    const elimRankings = await db.query.rankings.findMany({
+      where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, "ELIMINASI")),
+      orderBy: [asc(rankings.rank)],
+      limit: quotaAduan,
+    });
+
+    const kualRankings = await db.query.rankings.findMany({
+      where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, "KUALIFIKASI")),
+      orderBy: [asc(rankings.rank)],
+      limit: quotaAduan,
+    });
+
+    const elimPCats = await db.query.participantCategories.findMany({
+      where: and(
+        eq(participantCategories.categoryId, category.id),
+        eq(participantCategories.isPassEliminasi, true)
+      ),
+      orderBy: [
+        asc(participantCategories.bantalanElim),
+        asc(participantCategories.targetElim),
+      ],
+      limit: quotaAduan,
+    });
+
+    const paidPCats = await db.query.participantCategories.findMany({
+      where: and(
+        eq(participantCategories.categoryId, category.id),
+        eq(participantCategories.paymentStatus, "LUNAS")
+      ),
+      orderBy: [
+        asc(participantCategories.gelombangKual),
+        asc(participantCategories.bantalanKual),
+        asc(participantCategories.targetKual),
+      ],
+      limit: quotaAduan,
+    });
+
+    const allParts = await db.query.participants.findMany();
+    const partMap = new Map(allParts.map((p) => [p.id, p]));
+
+    let sourceParticipants: (typeof allParts[0] | null)[] = [];
+    if (elimRankings.length > 0) {
+      sourceParticipants = elimRankings.map((r) => partMap.get(r.participantId) || null);
+    } else if (kualRankings.length > 0) {
+      sourceParticipants = kualRankings.map((r) => partMap.get(r.participantId) || null);
+    } else if (elimPCats.length > 0) {
+      sourceParticipants = elimPCats.map((pc) => partMap.get(pc.participantId) || null);
+    } else {
+      sourceParticipants = paidPCats.map((pc) => partMap.get(pc.participantId) || null);
+    }
+
+    const existingMatches = await db.query.aduanMatches.findMany({
+      where: eq(aduanMatches.categoryId, category.id),
+      orderBy: [asc(aduanMatches.matchNumber)],
+    });
+
+    const plan = buildAduanRoundsPlan(quotaAduan, gelombang, startBantalan, sourceParticipants, existingMatches);
+
+    const activeButts = plan.activeButts;
+    const minButt = startBantalan;
+    const maxButt = startBantalan + activeButts - 1;
+
+    // Ambil seluruh kategori lain di event ini untuk denah & collision check
+    const otherCategories = await db.query.eventCategories.findMany({
+      where: and(
+        eq(eventCategories.eventId, category.eventId),
+        sql`${eventCategories.id} != ${category.id}`
+      ),
+    });
+
+    const isExcludedCategory = (cat: any) =>
+      Boolean(cat.isOfficial) ||
+      cat.slug === "official" ||
+      cat.slug === "demo-template" ||
+      cat.name?.toLowerCase().includes("official") ||
+      cat.name?.toLowerCase().includes("simulasi") ||
+      cat.slug?.toLowerCase().includes("u9") ||
+      cat.name?.toLowerCase().includes("u9");
+
+    const waveCategories: Array<{
+      id: string;
+      name: string;
+      categoryName: string;
+      stage: "ELIMINASI" | "ADUAN" | "KUALIFIKASI";
+      slug: string;
+      startBantalan: number;
+      endBantalan: number;
+      buttsCount: number;
+      color?: string;
+    }> = [];
+
+    for (const oc of otherCategories) {
+      if (isExcludedCategory(oc)) continue;
+
+      if (oc.gelombangAduan === gelombang) {
+        const start = oc.startBantalanAduan || 1;
+        const count = Math.ceil((oc.quotaAduan || 16) / 2);
+        const end = start + count - 1;
+        waveCategories.push({
+          id: oc.id,
+          name: `${oc.name} (Aduan)`,
+          categoryName: oc.name,
+          stage: "ADUAN",
+          slug: oc.slug,
+          startBantalan: start,
+          endBantalan: end,
+          buttsCount: count,
+          color: "bg-purple-600 text-white border-purple-700",
+        });
+      } else if ((oc.gelombangEliminasi || 1) === gelombang) {
+        const start = oc.startBantalanEliminasi || 1;
+        const count = Math.ceil((oc.kuotaEliminasi || 32) / 2);
+        const end = start + count - 1;
+        waveCategories.push({
+          id: oc.id,
+          name: `${oc.name} (Eliminasi)`,
+          categoryName: oc.name,
+          stage: "ELIMINASI",
+          slug: oc.slug,
+          startBantalan: start,
+          endBantalan: end,
+          buttsCount: count,
+          color: oc.slug?.includes("pi") || oc.name.toLowerCase().includes("putri")
+            ? "bg-pink-600 text-white border-pink-700"
+            : "bg-sky-600 text-white border-sky-700",
+        });
+      }
+    }
+
+    // 1. Pengecekan Bentrok Bantalan Fisik
+    const buttCollisions: any[] = [];
+    for (const wc of waveCategories) {
+      if (minButt <= wc.endBantalan && maxButt >= wc.startBantalan && activeButts > 0) {
+        const overlapStart = Math.max(minButt, wc.startBantalan);
+        const overlapEnd = Math.min(maxButt, wc.endBantalan);
+        buttCollisions.push({
+          categoryA: category.name,
+          categoryB: wc.name,
+          gelombang,
+          overlapRange: `${overlapStart} - ${overlapEnd}`,
+          message: `Bantalan ${overlapStart}-${overlapEnd} di Gelombang ${gelombang} terpakai ganda oleh "${category.name}" dan "${wc.name}".`,
+        });
+      }
+    }
+
+    // 2. Pengecekan Bentrok Atlet Ganda (Cross-Category Athlete Double Booking) pada Gelombang yang Sama
+    const athleteCollisions: any[] = [];
+    const currentQualifiedParts: any[] = [];
+    const seenPartIds = new Set<string>();
+
+    for (const m of plan.matches) {
+      if (m.participantA && !seenPartIds.has(m.participantA.id)) {
+        seenPartIds.add(m.participantA.id);
+        currentQualifiedParts.push(m.participantA);
+      }
+      if (m.participantB && !seenPartIds.has(m.participantB.id)) {
+        seenPartIds.add(m.participantB.id);
+        currentQualifiedParts.push(m.participantB);
+      }
+    }
+
+    for (const oc of otherCategories) {
+      if (isExcludedCategory(oc)) continue;
+
+      let ocQualifiedPartIds = new Set<string>();
+
+      if (oc.gelombangAduan === gelombang) {
+        const ocAduanRankings = await db.query.rankings.findMany({
+          where: and(eq(rankings.categoryId, oc.id), eq(rankings.tahap, "ELIMINASI")),
+          orderBy: [asc(rankings.rank)],
+          limit: oc.quotaAduan || 16,
+        });
+
+        if (ocAduanRankings.length > 0) {
+          ocQualifiedPartIds = new Set(ocAduanRankings.map((r) => r.participantId));
+        } else {
+          const ocPCats = await db.query.participantCategories.findMany({
+            where: and(eq(participantCategories.categoryId, oc.id), eq(participantCategories.paymentStatus, "LUNAS")),
+            limit: oc.quotaAduan || 16,
+          });
+          ocQualifiedPartIds = new Set(ocPCats.map((pc) => pc.participantId));
+        }
+      } else if ((oc.gelombangEliminasi || 1) === gelombang) {
+        const ocElimRankings = await db.query.rankings.findMany({
+          where: and(eq(rankings.categoryId, oc.id), eq(rankings.tahap, "KUALIFIKASI")),
+          orderBy: [asc(rankings.rank)],
+          limit: oc.kuotaEliminasi || 32,
+        });
+
+        if (ocElimRankings.length > 0) {
+          ocQualifiedPartIds = new Set(ocElimRankings.map((r) => r.participantId));
+        } else {
+          const ocPCats = await db.query.participantCategories.findMany({
+            where: and(eq(participantCategories.categoryId, oc.id), eq(participantCategories.paymentStatus, "LUNAS")),
+            limit: oc.kuotaEliminasi || 32,
+          });
+          ocQualifiedPartIds = new Set(ocPCats.map((pc) => pc.participantId));
+        }
+      }
+
+      for (const p of currentQualifiedParts) {
+        if (ocQualifiedPartIds.has(p.id)) {
+          athleteCollisions.push({
+            participantId: p.id,
+            name: p.name,
+            athleteName: p.name,
+            uniqueId: p.uniqueId,
+            kontingen: p.kontingen,
+            categoryA: category.name,
+            categoryB: oc.name,
+            otherCategoryName: oc.name,
+            gelombang,
+            reason: `Bentrok dengan kategori ${oc.name}`,
+            message: `Atlet "${p.name}" (${p.kontingen}) bertanding di "${category.name}" dan "${oc.name}" pada Gelombang ${gelombang}. Atlet tidak dapat bertanding di dua bantalan serentak!`,
+          });
+        }
+      }
+    }
+
+    const hasAthleteCollision = athleteCollisions.length > 0;
+    const hasButtCollision = buttCollisions.length > 0;
+    const canPublish = !hasAthleteCollision && !hasButtCollision && plan.matches.length > 0;
+
+    return c.json({
+      success: true,
+      category: {
+        id: category.id,
+        name: category.name,
+        slug: category.slug,
+        quotaAduan,
+        gelombangAduan: gelombang,
+        startBantalanAduan: startBantalan,
+        isAduanLocked: category.isAduanLocked,
+      },
+      quotaAduan,
+      rounds: plan.rounds,
+      matches: plan.matches,
+      minButt,
+      maxButt,
+      activeButts,
+      waveCategories,
+      collisions: {
+        hasAthleteCollision,
+        hasButtCollision,
+        athleteCollisions,
+        buttCollisions,
+        canPublish,
+      },
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21F2. POST /admin/gbt/aduan/draft - Simpan Konfigurasi Draft Aduan (Tanpa Rilis / Tetap Draft)
+adminRouter.post("/gbt/aduan/draft", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { categoryId, gelombang = 1, startBantalan = 1 } = body;
+
+    if (!categoryId) {
+      return c.json({ success: false, message: "Parameter categoryId dibutuhkan" }, 400);
+    }
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    const quotaAduan = [4, 8].includes(Number(category.quotaAduan))
+      ? Number(category.quotaAduan)
+      : 16;
+
+    await db
+      .update(eventCategories)
+      .set({
+        gelombangAduan: Number(gelombang),
+        startBantalanAduan: Number(startBantalan),
+        quotaAduan,
+      })
+      .where(eq(eventCategories.id, category.id));
+
+    // Sinkronkan seluruh bagan matches ke database
+    await syncCategoryAduanMatches(category, Number(gelombang), Number(startBantalan), quotaAduan);
+
+    return c.json({
+      success: true,
+      message: `Draft alokasi Aduan 16 Besar untuk "${category.name}" berhasil disimpan! (Status: DRAFT)`,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21G. POST /admin/gbt/aduan/publish - Rilis Resmi Bagan Aduan (Buka Gembok)
+adminRouter.post("/gbt/aduan/publish", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { categoryId, gelombang = 1, startBantalan = 1 } = body;
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    const quotaAduan = [4, 8].includes(Number(category.quotaAduan))
+      ? Number(category.quotaAduan)
+      : 16;
+
+    await db
+      .update(eventCategories)
+      .set({
+        gelombangAduan: Number(gelombang),
+        startBantalanAduan: Number(startBantalan),
+        quotaAduan,
+        isAduanLocked: false, // BUKA GEMBOK
+        showAduan: true,
+      })
+      .where(eq(eventCategories.id, category.id));
+
+    // Sinkronkan seluruh bagan matches ke database
+    await syncCategoryAduanMatches(category, Number(gelombang), Number(startBantalan), quotaAduan);
+
+    return c.json({
+      success: true,
+      message: `Bagan Aduan 16 Besar kategori "${category.name}" berhasil dibuka dan dirilis resmi!`,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21H. POST /admin/gbt/aduan/lock - Kunci Kembali Bagan Aduan (Status: DRAFT)
+adminRouter.post("/gbt/aduan/lock", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { categoryId } = body;
+
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    await db
+      .update(eventCategories)
+      .set({
+        isAduanLocked: true,
+        showAduan: false,
+      })
+      .where(eq(eventCategories.id, category.id));
+
+    return c.json({
+      success: true,
+      message: `Bagan Aduan kategori "${category.name}" berhasil dikunci kembali (Status: DRAFT).`,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 21I. GET /admin/gbt/preset/target-pdf - Template Denah Standar Lapangan Target.pdf (42 Bantalan)
+adminRouter.get("/gbt/preset/target-pdf", async (c) => {
+  const presets = [
+    {
+      stage: "ELIMINASI",
+      gelombang: 1,
+      name: "Gelombang 1 (U12 10m Ring 5)",
+      distance: "10 Meter",
+      targetFaceRing: "Ring 5",
+      rambahan: 2,
+      categories: [
+        { slug: "u12-pa", name: "U12 Putra", startBantalan: 1, endBantalan: 16, quota: 32, buttsCount: 16 },
+        { slug: "u12-pi", name: "U12 Putri", startBantalan: 27, endBantalan: 42, quota: 32, buttsCount: 16 },
+      ],
+      gaps: [
+        { start: 17, end: 26, count: 10, label: "GAP Buffer Pengaman Tengah (10 Bantalan)" },
+      ],
+    },
+    {
+      stage: "ELIMINASI",
+      gelombang: 2,
+      name: "Gelombang 2 (U15 15m Ring 6)",
+      distance: "15 Meter",
+      targetFaceRing: "Ring 6",
+      rambahan: 2,
+      categories: [
+        { slug: "u15-pa", name: "U15 Putra", startBantalan: 1, endBantalan: 16, quota: 32, buttsCount: 16 },
+        { slug: "u15-pi", name: "U15 Putri", startBantalan: 27, endBantalan: 42, quota: 32, buttsCount: 16 },
+      ],
+      gaps: [
+        { start: 17, end: 26, count: 10, label: "GAP Buffer Pengaman Tengah (10 Bantalan)" },
+      ],
+    },
+    {
+      stage: "ELIMINASI",
+      gelombang: 3,
+      name: "Gelombang 3 (Dewasa 30m Ring 6)",
+      distance: "30 Meter",
+      targetFaceRing: "Ring 6",
+      rambahan: 2,
+      categories: [
+        { slug: "dewasa-pa", name: "Dewasa Putra", startBantalan: 1, endBantalan: 16, quota: 32, buttsCount: 16 },
+        { slug: "dewasa-pi", name: "Dewasa Putri", startBantalan: 27, endBantalan: 42, quota: 32, buttsCount: 16 },
+      ],
+      gaps: [
+        { start: 17, end: 26, count: 10, label: "GAP Buffer Pengaman Tengah (10 Bantalan)" },
+      ],
+    },
+  ];
+
+  return c.json({ success: true, presets });
+});
+
 

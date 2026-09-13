@@ -67,6 +67,14 @@ export async function autoPackCategoryGBT(categoryId: string): Promise<number> {
     orderBy: [asc(participantCategories.paymentSeq), asc(participantCategories.paymentVerifiedAt)],
   });
 
+  // Himpun semua slot yang sudah ditempati oleh peserta manual
+  const occupiedSlots = new Set<string>();
+  for (const pCat of pCats) {
+    if (pCat.isGbtKualManual && pCat.gbtKualLabel && pCat.gbtKualLabel !== "-") {
+      occupiedSlots.add(pCat.gbtKualLabel);
+    }
+  }
+
   let assignedCount = 0;
   let slotIndex = 0;
 
@@ -74,13 +82,28 @@ export async function autoPackCategoryGBT(categoryId: string): Promise<number> {
     // Jika admin sudah set manual, pertahankan posisinya
     if (pCat.isGbtKualManual) continue;
 
-    const slot = calculateSlot(
+    // Cari slot berikutnya yang belum terpakai oleh manual override ataupun peserta lain
+    let slot = calculateSlot(
       slotIndex,
       category.startGelombang || 1,
       category.startBantalan || 1,
-      category.maxBantalan || 10,
+      category.maxBantalan || 50,
       category.targetPerBantalan || 3
     );
+
+    while (occupiedSlots.has(slot.label)) {
+      slotIndex++;
+      slot = calculateSlot(
+        slotIndex,
+        category.startGelombang || 1,
+        category.startBantalan || 1,
+        category.maxBantalan || 50,
+        category.targetPerBantalan || 3
+      );
+    }
+
+    // Daftarkan slot ini agar tidak dipakai oleh peserta otomatis berikutnya
+    occupiedSlots.add(slot.label);
 
     await db
       .update(participantCategories)

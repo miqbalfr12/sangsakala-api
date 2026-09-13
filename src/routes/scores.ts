@@ -17,6 +17,7 @@ import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyAccessToken } from "../lib/jwt";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, desc, asc } from "drizzle-orm";
+import { sortCategoriesCanonical } from "../lib/categoryOrder";
 
 export const scoresRouter = new Hono();
 
@@ -283,6 +284,19 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
       desc(sql`SUM(${scoreRecords.jml5})`)
     );
 
+  // Ambil ranking lama tahap ini untuk mempertahankan hasil Shoot-off jika sudah pernah diinput
+  const existingRankings = await db
+    .select()
+    .from(rankings)
+    .where(
+      and(
+        eq(rankings.eventId, eventId),
+        eq(rankings.categoryId, categoryId),
+        eq(rankings.tahap, tahap)
+      )
+    );
+  const existingMap = new Map(existingRankings.map((rk) => [rk.participantId, rk]));
+
   // Bersihkan ranking lama tahap ini
   await db
     .delete(rankings)
@@ -294,6 +308,22 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
       )
     );
 
+  // Urutkan records dengan memperhitungkan hasil shoot-off yang sudah dilakukan
+  records.sort((a, b) => {
+    if (b.totalSkor !== a.totalSkor) return b.totalSkor - a.totalSkor;
+    if (b.totalPlus !== a.totalPlus) return b.totalPlus - a.totalPlus;
+    if (b.total6 !== a.total6) return b.total6 - a.total6;
+    if (b.total5 !== a.total5) return b.total5 - a.total5;
+
+    // Jika skor identik, cek apakah salah satu sudah menang Shoot-Off
+    const exA = existingMap.get(a.participantId);
+    const exB = existingMap.get(b.participantId);
+    if (exA?.isShootoffWinner && !exB?.isShootoffWinner) return -1;
+    if (!exA?.isShootoffWinner && exB?.isShootoffWinner) return 1;
+
+    return 0;
+  });
+
   // Simpan ranking baru berurutan
   let currentRank = 1;
   for (let i = 0; i < records.length; i++) {
@@ -301,7 +331,7 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
     const prev = i > 0 ? records[i - 1] : null;
     const next = i < records.length - 1 ? records[i + 1] : null;
 
-    // Cek apakah seri persis dengan tetangga
+    // Cek apakah skor seri persis dengan tetangga
     const isTiedWithPrev =
       prev &&
       prev.totalSkor === r.totalSkor &&
@@ -316,10 +346,13 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
       next.total6 === r.total6 &&
       next.total5 === r.total5;
 
-    // Perlu Shoot-Off jika seri di batas cutoff kuota lolos (misal ranking 32 & 33)
-    const needsShootoff =
-      (isTiedWithPrev || isTiedWithNext) &&
-      (currentRank === cutoffQuota || currentRank === cutoffQuota + 1 || currentRank <= 3);
+    const isTied = Boolean(isTiedWithPrev || isTiedWithNext);
+    const ex = existingMap.get(r.participantId);
+    const isShootoffDone = Boolean(ex?.isShootoffDone);
+    const isShootoffWinner = Boolean(ex?.isShootoffWinner);
+
+    // Perlu Shoot-off jika seri di peringkat manapun dan belum diselesaikan SO-nya
+    const needsShootoff = isTied && !isShootoffDone;
 
     await db.insert(rankings).values({
       eventId,
@@ -331,7 +364,12 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
       jml6: r.total6,
       jml5: r.total5,
       rank: currentRank,
-      needsShootoff: Boolean(needsShootoff),
+      needsShootoff,
+      shootoffScore: ex?.shootoffScore || null,
+      shootoffClosest: ex?.shootoffClosest || false,
+      shootoffNotes: ex?.shootoffNotes || null,
+      isShootoffDone,
+      isShootoffWinner,
     });
 
     currentRank++;
@@ -422,15 +460,32 @@ scoresRouter.get("/stages", async (c) => {
         showKualifikasi: eventCategories.showKualifikasi,
         showEliminasi: eventCategories.showEliminasi,
         showAduan: eventCategories.showAduan,
+        isEliminasiLocked: eventCategories.isEliminasiLocked,
+        isAduanLocked: eventCategories.isAduanLocked,
       })
       .from(eventCategories);
 
     const stagesMap: Record<string, any> = {};
-    for (const item of list) {
-      stagesMap[item.slug] = item;
-    }
+    const sanitizedList = sortCategoriesCanonical(
+      list.map((item) => {
+        const isU9 = (item.slug || "").toLowerCase().includes("u9") || (item.name || "").toLowerCase().includes("u9");
+        const effectiveShowEliminasi = !isU9 && item.isEliminasiLocked === false && Boolean(item.showEliminasi);
+        const effectiveShowAduan = !isU9 && item.isAduanLocked === false && Boolean(item.showAduan);
 
-    return c.json({ success: true, stages: stagesMap, list });
+        const resItem = {
+          id: item.id,
+          slug: item.slug,
+          name: item.name,
+          showKualifikasi: Boolean(item.showKualifikasi),
+          showEliminasi: effectiveShowEliminasi,
+          showAduan: effectiveShowAduan,
+        };
+        stagesMap[item.slug] = resItem;
+        return resItem;
+      })
+    );
+
+    return c.json({ success: true, stages: stagesMap, list: sanitizedList });
   } catch (error: any) {
     console.error("❌ [Get Stages Error]:", error);
     return c.json({ success: false, message: error.message }, 500);
@@ -452,15 +507,19 @@ scoresRouter.get("/stages/:slug", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
+    const isU9 = (category.slug || "").toLowerCase().includes("u9") || (category.name || "").toLowerCase().includes("u9");
+    const effectiveShowEliminasi = !isU9 && category.isEliminasiLocked === false && Boolean(category.showEliminasi);
+    const effectiveShowAduan = !isU9 && category.isAduanLocked === false && Boolean(category.showAduan);
+
     return c.json({
       success: true,
       category: {
         id: category.id,
         slug: category.slug,
         name: category.name,
-        showKualifikasi: category.showKualifikasi,
-        showEliminasi: category.showEliminasi,
-        showAduan: category.showAduan,
+        showKualifikasi: Boolean(category.showKualifikasi),
+        showEliminasi: effectiveShowEliminasi,
+        showAduan: effectiveShowAduan,
       },
     });
   } catch (error: any) {
@@ -661,10 +720,61 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       });
     };
 
+    const isU9 = (category.slug || "").toLowerCase().includes("u9") || (category.name || "").toLowerCase().includes("u9");
+    const effectiveShowEliminasi = !isU9 && (category.isEliminasiLocked === false || Boolean(category.showEliminasi));
+    const effectiveShowAduan = !isU9 && (category.isAduanLocked === false || Boolean(category.showAduan));
+
     const parsedPesertaData = buildPesertaDataList(kualRankList, "KUALIFIKASI", numRambahanKual, numArrowsKual);
-    const parsedEliminasiData = elimRankList.length > 0
-      ? buildPesertaDataList(elimRankList, "ELIMINASI", numRambahanElim, numArrowsElim)
-      : [];
+
+    // Data Eliminasi untuk score-viewer:
+    // Jika eliminasi dibuka, tampilkan list peserta yang masuk ke babak eliminasi beserta Gelombang & Bantalannya
+    // walaupun skor eliminasi belum ada/belum diinput (skor tampil "-").
+    let parsedEliminasiData: any[] = [];
+    if (effectiveShowEliminasi) {
+      if (elimRankList.length > 0) {
+        parsedEliminasiData = buildPesertaDataList(elimRankList, "ELIMINASI", numRambahanElim, numArrowsElim);
+      } else {
+        const qualifiedPCats = pCats.filter((pc) => pc.isPassEliminasi);
+        const kuota = category.kuotaEliminasi || category.quotaEliminasi || 32;
+        const minExpected = Math.min(pCats.length, kuota);
+        const targetPCats = (qualifiedPCats.length >= minExpected && minExpected > 0)
+          ? qualifiedPCats
+          : pCats.slice(0, kuota);
+
+        parsedEliminasiData = targetPCats.map((pc, idx) => {
+          const p = partMap.get(pc.participantId);
+          const gel = pc.gelombangElim
+            ? pc.gelombangElim.toString()
+            : (category.gelombangEliminasi?.toString() || "1");
+          const buttNum = pc.bantalanElim
+            ? pc.bantalanElim
+            : (category.startBantalanEliminasi || 1) + Math.floor(idx / 2);
+          const face = pc.targetElim || (idx % 2 === 0 ? "A" : "B");
+          const ban = `${buttNum}${face}`;
+          const gbt = pc.gbtElimLabel || `${gel}-${ban}`;
+
+          const rambahanData = [];
+          for (let num = 1; num <= numRambahanElim; num++) {
+            rambahanData.push({
+              nomor: num,
+              arrows: Array(numArrowsElim).fill("-"),
+              totalRambahan: "-",
+            });
+          }
+
+          return {
+            gelombang: gel,
+            bantalan: ban,
+            gbt,
+            nama: p?.name || "-",
+            kontingen: p?.kontingen || "-",
+            totalSkor: "-",
+            rank: (idx + 1).toString(),
+            rambahanData,
+          };
+        });
+      }
+    }
 
     // 7. Ambil Aduan / Bracket Data
     let parsedAduanData: any = null;
@@ -752,11 +862,33 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
         juara3Name,
         juara3Kontingen,
       };
-    } else {
-      const sourceList = elimRankList.length > 0 ? elimRankList : kualRankList;
-      if (sourceList.length > 0) {
-        const qualified = sourceList.slice(0, quotaAduan);
-        const pairings16 = [
+    } else if (effectiveShowAduan) {
+      // Belum ada record aduan_matches yang diinput/disimpan di DB:
+      const qualifiedElimPCats = pCats.filter((pc) => pc.isPassEliminasi);
+      const minExpectedAduan = Math.min(pCats.length, quotaAduan);
+      const sourceList = elimRankList.length > 0
+        ? elimRankList.map((r) => partMap.get(r.participantId))
+        : (kualRankList.length > 0
+            ? kualRankList.map((r) => partMap.get(r.participantId))
+            : (qualifiedElimPCats.length >= minExpectedAduan && minExpectedAduan > 0
+                ? qualifiedElimPCats.map((pc) => partMap.get(pc.participantId))
+                : pCats.map((pc) => partMap.get(pc.participantId))));
+
+      const fallbackList = sourceList.filter(Boolean);
+      const baganSize = [4, 8, 16, 32].includes(quotaAduan) ? quotaAduan : 16;
+
+      const SEEDING_MAP: Record<number, Array<{ m: number; sA: number; sB: number }>> = {
+        4: [
+          { m: 1, sA: 1, sB: 4 },
+          { m: 2, sA: 2, sB: 3 },
+        ],
+        8: [
+          { m: 1, sA: 1, sB: 8 },
+          { m: 2, sA: 4, sB: 5 },
+          { m: 3, sA: 2, sB: 7 },
+          { m: 4, sA: 3, sB: 6 },
+        ],
+        16: [
           { m: 1, sA: 1, sB: 16 },
           { m: 2, sA: 8, sB: 9 },
           { m: 3, sA: 4, sB: 13 },
@@ -765,47 +897,112 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
           { m: 6, sA: 7, sB: 10 },
           { m: 7, sA: 3, sB: 14 },
           { m: 8, sA: 6, sB: 11 },
-        ];
+        ],
+        32: [
+          { m: 1, sA: 1, sB: 32 }, { m: 2, sA: 16, sB: 17 }, { m: 3, sA: 9, sB: 24 }, { m: 4, sA: 8, sB: 25 },
+          { m: 5, sA: 5, sB: 28 }, { m: 6, sA: 12, sB: 21 }, { m: 7, sA: 13, sB: 20 }, { m: 8, sA: 4, sB: 29 },
+          { m: 9, sA: 3, sB: 30 }, { m: 10, sA: 14, sB: 19 }, { m: 11, sA: 11, sB: 22 }, { m: 12, sA: 6, sB: 27 },
+          { m: 13, sA: 7, sB: 26 }, { m: 14, sA: 10, sB: 23 }, { m: 15, sA: 15, sB: 18 }, { m: 16, sA: 2, sB: 31 },
+        ],
+      };
 
-        const initialMatches = pairings16.map((p) => {
-          const rankA = qualified[p.sA - 1];
-          const rankB = qualified[p.sB - 1];
-          const partA = rankA ? partMap.get(rankA.participantId) : null;
-          const partB = rankB ? partMap.get(rankB.participantId) : null;
+      const pairings = SEEDING_MAP[baganSize] || SEEDING_MAP[16];
+      const startBantalan = category.startBantalanAduan || 1;
 
-          return {
-            id: `match-${p.m}`,
-            participants: [
-              {
-                label: `Seed #${p.sA}`,
-                name: partA ? partA.name : (p.sA <= qualified.length ? "TBD" : "BYE"),
-                kontingen: partA ? partA.kontingen || "-" : "-",
-                totalScore: "-",
-                details: [],
-                isWinner: false,
-              },
-              {
-                label: `Seed #${p.sB}`,
-                name: partB ? partB.name : (p.sB <= qualified.length ? "TBD" : "BYE"),
-                kontingen: partB ? partB.kontingen || "-" : "-",
-                totalScore: "-",
-                details: [],
-                isWinner: false,
-              },
-            ],
-          };
-        });
+      // Round 1 Matches
+      const round1Matches = pairings.map((p, idx) => {
+        const buttNum = startBantalan + idx;
+        const partA = fallbackList[p.sA - 1];
+        const partB = fallbackList[p.sB - 1];
 
-        parsedAduanData = {
-          baganSize: quotaAduan,
-          rounds: [
+        return {
+          id: `aduan-r1-${p.m}`,
+          participants: [
             {
-              title: quotaAduan === 16 ? "Babak 1/8" : "Babak 1/4",
-              matches: initialMatches,
+              label: `Bt ${buttNum}A (Seed #${p.sA})`,
+              name: partA ? partA.name : (p.sA <= fallbackList.length ? "TBD" : "BYE"),
+              kontingen: partA ? partA.kontingen || "-" : "-",
+              totalScore: "-",
+              details: [],
+              isWinner: false,
+            },
+            {
+              label: `Bt ${buttNum}B (Seed #${p.sB})`,
+              name: partB ? partB.name : (p.sB <= fallbackList.length ? "TBD" : "BYE"),
+              kontingen: partB ? partB.kontingen || "-" : "-",
+              totalScore: "-",
+              details: [],
+              isWinner: false,
             },
           ],
         };
+      });
+
+      // Buat hierarki seluruh babak
+      const rounds = [];
+      const ROUND_NAMES: Record<number, string> = {
+        16: "Babak 1/16",
+        8: "Babak 1/8",
+        4: "Perempat Final",
+        2: "Semifinal",
+        1: "Final",
+      };
+
+      let currentCount = baganSize / 2;
+      let rIdx = 1;
+      rounds.push({
+        title: ROUND_NAMES[currentCount] || `Babak ${currentCount * 2} Besar`,
+        matches: round1Matches,
+      });
+
+      while (currentCount > 1) {
+        currentCount = currentCount / 2;
+        rIdx++;
+        const nextMatches = Array.from({ length: currentCount }, (_, mIdx) => ({
+          id: `aduan-r${rIdx}-${mIdx + 1}`,
+          participants: [
+            {
+              label: `Pemenang M#${mIdx * 2 + 1}`,
+              name: "TBD",
+              kontingen: "-",
+              totalScore: "-",
+              details: [],
+              isWinner: false,
+            },
+            {
+              label: `Pemenang M#${mIdx * 2 + 2}`,
+              name: "TBD",
+              kontingen: "-",
+              totalScore: "-",
+              details: [],
+              isWinner: false,
+            },
+          ],
+        }));
+
+        rounds.push({
+          title: ROUND_NAMES[currentCount] || `Babak ${currentCount * 2} Besar`,
+          matches: nextMatches,
+        });
       }
+
+      parsedAduanData = {
+        baganSize,
+        rounds,
+        juara3Match: {
+          id: "aduan-bronze",
+          participants: [
+            { label: "Kalah Semifinal 1", name: "TBD", kontingen: "-", totalScore: "-", details: [] },
+            { label: "Kalah Semifinal 2", name: "TBD", kontingen: "-", totalScore: "-", details: [] },
+          ],
+        },
+        championName: "",
+        championKontingen: "",
+        juara2Name: "",
+        juara2Kontingen: "",
+        juara3Name: "",
+        juara3Kontingen: "",
+      };
     }
 
     return c.json({
@@ -815,8 +1012,8 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
         slug: category.slug,
         name: category.name,
         showKualifikasi: Boolean(category.showKualifikasi),
-        showEliminasi: Boolean(category.showEliminasi),
-        showAduan: Boolean(category.showAduan),
+        showEliminasi: effectiveShowEliminasi,
+        showAduan: effectiveShowAduan,
         arrowKualifikasi: numArrowsKual,
         arrowEliminasi: numArrowsElim,
         arrowAduan: category.arrowAduan || 3,
@@ -825,18 +1022,21 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
         quotaEliminasi: category.quotaEliminasi || 32,
         quotaAduan,
       },
-      categories: allCategories.map((c) => ({
-        id: c.id,
-        slug: c.slug,
-        name: c.name,
-        showKualifikasi: Boolean(c.showKualifikasi),
-        showEliminasi: Boolean(c.showEliminasi),
-        showAduan: Boolean(c.showAduan),
-      })),
+      categories: allCategories.map((c) => {
+        const isCU9 = (c.slug || "").toLowerCase().includes("u9") || (c.name || "").toLowerCase().includes("u9");
+        return {
+          id: c.id,
+          slug: c.slug,
+          name: c.name,
+          showKualifikasi: Boolean(c.showKualifikasi),
+          showEliminasi: !isCU9 && c.isEliminasiLocked === false && Boolean(c.showEliminasi),
+          showAduan: !isCU9 && c.isAduanLocked === false && Boolean(c.showAduan),
+        };
+      }),
       parsedPendaftarData,
       parsedPesertaData,
       parsedEliminasiData,
-      parsedAduanData,
+      parsedAduanData: effectiveShowAduan ? parsedAduanData : null,
     });
   } catch (error: any) {
     console.error("❌ [Scores Viewer Error]:", error);

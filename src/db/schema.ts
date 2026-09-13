@@ -67,12 +67,17 @@ export const eventCategories = pgTable("event_categories", {
   startBantalanEliminasi: integer("start_bantalan_eliminasi").notNull().default(1),
   maxBantalanEliminasi: integer("max_bantalan_eliminasi").notNull().default(50),
   targetPerBantalanEliminasi: integer("target_per_bantalan_eliminasi").notNull().default(2),
+  kuotaEliminasi: integer("kuota_eliminasi").notNull().default(32), // 32, 16, 8, atau 0 (Tanpa Eliminasi)
+  gelombangEliminasi: integer("gelombang_eliminasi").notNull().default(1),
+  isEliminasiLocked: boolean("is_eliminasi_locked").notNull().default(true), // true = DRAFT, false = PUBLISHED
 
   // Konfigurasi Lapangan Khusus Aduan
   penilaianAduan: text("penilaian_aduan").notNull().default("Total Poin"), // "Total Poin" | "Set System"
   startBantalanAduan: integer("start_bantalan_aduan").notNull().default(1),
   maxBantalanAduan: integer("max_bantalan_aduan").notNull().default(50),
   targetPerBantalanAduan: integer("target_per_bantalan_aduan").notNull().default(2),
+  gelombangAduan: integer("gelombang_aduan").notNull().default(1),
+  isAduanLocked: boolean("is_aduan_locked").notNull().default(true), // true = DRAFT, false = PUBLISHED
 
   // Harga Kategori (Default 185.000, Official 65.000, Demo 10.000)
   price: integer("price").notNull().default(185000),
@@ -154,6 +159,10 @@ export const participantCategories = pgTable("participant_categories", {
   // Aduan
   isPassAduan: boolean("is_pass_aduan").default(false),
   seedAduan: integer("seed_aduan"),
+  gelombangAduan: integer("gelombang_aduan"),
+  bantalanAduan: integer("bantalan_aduan"),
+  targetAduan: text("target_aduan"),
+  gbtAduanLabel: text("gbt_aduan_label"),
 
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -251,6 +260,11 @@ export const rankings = pgTable("rankings", {
   jml5: integer("jml5").notNull().default(0),
   rank: integer("rank").notNull(),
   needsShootoff: boolean("needs_shootoff").default(false),
+  shootoffScore: text("shootoff_score"),
+  shootoffClosest: boolean("shootoff_closest").default(false),
+  shootoffNotes: text("shootoff_notes"),
+  isShootoffDone: boolean("is_shootoff_done").default(false),
+  isShootoffWinner: boolean("is_shootoff_winner").default(false),
   calculatedAt: timestamp("calculated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -268,10 +282,17 @@ export const aduanMatches = pgTable("aduan_matches", {
   round: text("round").notNull(), // "Babak 1/16", "Quarter Final", dll
   matchNumber: integer("match_number").notNull(),
   slotLabel: text("slot_label"), // "1-1A vs 1-1B"
+  gelombang: integer("gelombang").default(1),
+  bantalan: integer("bantalan"),
+  targetFaceA: text("target_face_a").default("A"),
+  targetFaceB: text("target_face_b").default("B"),
   participantAId: uuid("participant_a_id").references(() => participants.id),
   participantBId: uuid("participant_b_id").references(() => participants.id),
   scoreA: integer("score_a"),
   scoreB: integer("score_b"),
+  shootoffScoreA: text("shootoff_score_a"),
+  shootoffScoreB: text("shootoff_score_b"),
+  shootoffClosest: text("shootoff_closest"), // "A" | "B"
   winnerId: uuid("winner_id").references(() => participants.id),
   status: text("status").notNull().default("PENDING"), // PENDING | ONGOING | DONE | BYE
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
