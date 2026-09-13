@@ -299,7 +299,7 @@ adminRouter.post("/participants", async (c) => {
     }
 
     const event = await db.query.events.findFirst({
-      where: eq(events.slug, DEFAULT_EVENT_SLUG),
+      where: eq(events.slug, EVENT_SLUG),
     });
     if (!event) {
       return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 404);
