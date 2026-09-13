@@ -750,19 +750,7 @@ adminRouter.get("/gbt/:categoryId", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    if (category.isOfficial || category.slug === "official" || category.name.toLowerCase().includes("official")) {
-      return c.json({
-        success: true,
-        category: {
-          id: category.id,
-          name: category.name,
-          slug: category.slug,
-          isOfficial: true,
-        },
-        slots: [],
-        message: "Kategori Official / Pendamping tidak memiliki bantalan target (Non-Tanding)",
-      });
-    }
+    const isOfficial = Boolean(category.isOfficial) || category.slug === "official" || category.name.toLowerCase().includes("official");
 
     // Ambil peserta lunas di kategori ini
     const pCats = await db.query.participantCategories.findMany({
@@ -787,10 +775,14 @@ adminRouter.get("/gbt/:categoryId", async (c) => {
         uniqueId: p?.uniqueId || "-",
         name: p?.name || "-",
         kontingen: p?.kontingen || "-",
+        fotoUrl: p?.fotoUrl || "",
+        asalSekolah: p?.asalSekolah || "-",
+        provinsi: p?.provinsi || "-",
+        kabupatenKota: p?.kabupatenKota || "-",
         gelombang: pc.gelombangKual || 1,
         bantalan: pc.bantalanKual || 1,
         target: pc.targetKual || "A",
-        label: pc.gbtKualLabel || "1-1A",
+        label: pc.gbtKualLabel || (isOfficial ? "OFFICIAL" : "1-1A"),
         isManual: pc.isGbtKualManual || false,
         hadir: pc.hadir,
       };

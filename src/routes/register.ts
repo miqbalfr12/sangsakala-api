@@ -563,6 +563,8 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Tanggal lahir": p.birthDate || "-",
         "Provinsi": p.provinsi || "-",
         "Kabupaten/Kota": p.kabupatenKota || "-",
+        "Foto": p.fotoUrl || "",
+        "fotoUrl": p.fotoUrl || "",
         "Status Tagihan": status,
         "Bukti Pembayaran": bukti,
         "Total Tagihan": totalTagihan.toString(),
@@ -586,6 +588,54 @@ registerRouter.post("/dashboard-data", async (c) => {
   } catch (error: any) {
     console.error("❌ [Dashboard Data Error]:", error);
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
+});
+
+// ==========================================
+// POST /register/upload-foto-official
+// Unggah Foto ID Card Formal/Non-Formal untuk Official/Pendamping
+// ==========================================
+registerRouter.post("/upload-foto-official", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { uniqueId, id, fileBase64, mimeType = "image/jpeg" } = body;
+    const targetId = uniqueId || id;
+
+    if (!targetId || !fileBase64) {
+      return c.json({ success: false, message: "ID dan file foto wajib disertakan." }, 400);
+    }
+
+    const participant = await db.query.participants.findFirst({
+      where: or(eq(participants.uniqueId, targetId), eq(participants.id, targetId)),
+    });
+
+    if (!participant) {
+      return c.json({ success: false, message: "Peserta tidak ditemukan." }, 404);
+    }
+
+    const { saveBase64File } = await import("../lib/storage");
+    const saved = await saveBase64File(
+      "official",
+      `Official_${participant.uniqueId}_${Date.now()}.jpg`,
+      fileBase64,
+      mimeType
+    );
+
+    const fullUrl = `https://api.sangsakala.com${saved.relativeUrl}`;
+
+    await db
+      .update(participants)
+      .set({ fotoUrl: fullUrl })
+      .where(eq(participants.id, participant.id));
+
+    return c.json({
+      success: true,
+      message: "Foto Official berhasil disimpan!",
+      fotoUrl: fullUrl,
+    });
+  } catch (err: any) {
+    console.error("❌ [Upload Foto Official Error]:", err);
+    return c.json({ success: false, message: err.message || "Gagal mengunggah foto" }, 500);
   }
 });
 

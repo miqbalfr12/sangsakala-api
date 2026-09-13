@@ -270,6 +270,8 @@ paymentsRouter.post("/validate", async (c) => {
           "No kontak": part.whatsapp || "",
           "WhatsApp": part.whatsapp || "",
           "Koordinator": part.koordinatorName || (part.registrationType === "Individu" ? part.name : "-"),
+          "koordinatorWhatsapp": part.koordinatorWhatsapp || "",
+          "Koordinator WhatsApp": part.koordinatorWhatsapp || "",
           "Gelombang": pc.gelombangKual || 1,
           "Bantalan": pc.bantalanKual || 1,
           "Target": pc.targetKual || "A",
