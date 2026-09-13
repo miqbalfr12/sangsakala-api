@@ -1,4 +1,4 @@
-﻿import { Queue, Worker, type Job } from "bullmq";
+import { Queue, Worker, type Job } from "bullmq";
 import { redis } from "../lib/redis";
 import { sendToGas, type GasPayload } from "../lib/gas";
 import { db } from "../db";
@@ -27,8 +27,12 @@ export const gasSyncQueue = new Queue<GasSyncJobData>(QUEUE_NAME, {
   },
 });
 
-// 2. Fungsi Helper untuk Enqueue dari API Route
 export async function enqueueGasSync(action: string, payload: GasPayload): Promise<string> {
+  if (process.env.DISABLE_GAS === "true" || process.env.SCORE_VIEWER_GAS_URL === "disabled") {
+    console.log(`🔇 [GAS-SYNC-ISOLATED] Sync "${action}" dilewati (mode isolasi lokal aktif)`);
+    return "local-isolated-log-id";
+  }
+
   // Catat di database terlebih dahulu (Status PENDING)
   const [logRecord] = await db
     .insert(gasSyncLog)

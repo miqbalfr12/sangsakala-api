@@ -524,17 +524,22 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
     // 4. Data Pendaftar untuk tab "daftarpeserta"
     const parsedPendaftarData = pCats.map((pc, idx) => {
       const p = partMap.get(pc.participantId);
-      const ban = pc.bantalanKual ?? "";
-      const tgt = pc.targetKual ?? "";
-      const bt = pc.gbtKualLabel || (ban || tgt ? `${ban}-${tgt}` : "-");
+      const gel = pc.gelombangKual ? pc.gelombangKual.toString() : "-";
+      const ban = pc.bantalanKual
+        ? `${pc.bantalanKual}${pc.targetKual || ""}`
+        : (pc.gbtKualLabel?.includes("-") ? pc.gbtKualLabel.split("-").slice(1).join("-") : "-");
+      const gbt = (pc.gbtKualLabel && pc.gbtKualLabel !== "-")
+        ? pc.gbtKualLabel
+        : (gel !== "-" && ban !== "-" ? `${gel}-${ban}` : "-");
       return {
         originalIndex: idx,
         noUrut: (globalOrderMap.get(pc.participantId) || idx + 1).toString(),
         nama: p?.name || "-",
         kontingen: p?.kontingen || "-",
         sekolah: p?.asalSekolah || "-",
-        gelombang: pc.gelombangKual ? pc.gelombangKual.toString() : "-",
-        bt,
+        gelombang: gel,
+        bt: ban,
+        gbt,
       };
     });
 
@@ -575,8 +580,19 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
         return activeRankList.map((r) => {
           const p = partMap.get(r.participantId);
           const pc = pCatMap.get(r.participantId);
-          const gel = tahap === "KUALIFIKASI" ? pc?.gelombangKual : (pc?.gelombangElim ?? pc?.gelombangKual);
-          const ban = tahap === "KUALIFIKASI" ? pc?.bantalanKual : (pc?.bantalanElim ?? pc?.bantalanKual);
+          const isKual = tahap === "KUALIFIKASI";
+          const gelVal = isKual ? pc?.gelombangKual : (pc?.gelombangElim ?? pc?.gelombangKual);
+          const banVal = isKual ? pc?.bantalanKual : (pc?.bantalanElim ?? pc?.bantalanKual);
+          const tgtVal = isKual ? pc?.targetKual : (pc?.targetElim ?? pc?.targetKual);
+          const gbtVal = isKual ? pc?.gbtKualLabel : (pc?.gbtElimLabel ?? pc?.gbtKualLabel);
+
+          const gel = gelVal ? gelVal.toString() : (gbtVal?.includes("-") ? gbtVal.split("-")[0] : "-");
+          const ban = banVal
+            ? `${banVal}${tgtVal || ""}`
+            : (gbtVal?.includes("-") ? gbtVal.split("-").slice(1).join("-") : "-");
+          const gbt = (gbtVal && gbtVal !== "-")
+            ? gbtVal
+            : (gel !== "-" && ban !== "-" ? `${gel}-${ban}` : "-");
 
           const rambahanData = [];
           for (let num = 1; num <= numRambahan; num++) {
@@ -594,8 +610,9 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
           }
 
           return {
-            gelombang: gel ? gel.toString() : "-",
-            bantalan: ban ? ban.toString() : "-",
+            gelombang: gel,
+            bantalan: ban,
+            gbt,
             nama: p?.name || "-",
             kontingen: p?.kontingen || "-",
             totalSkor: r.totalSkor !== null && r.totalSkor !== undefined ? r.totalSkor : "-",
@@ -608,8 +625,19 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       // Jika belum ada ranking, tampilkan seluruh peserta terdaftar
       return pCats.map((pc) => {
         const p = partMap.get(pc.participantId);
-        const gel = tahap === "KUALIFIKASI" ? pc.gelombangKual : (pc.gelombangElim ?? pc.gelombangKual);
-        const ban = tahap === "KUALIFIKASI" ? pc.bantalanKual : (pc.bantalanElim ?? pc.bantalanKual);
+        const isKual = tahap === "KUALIFIKASI";
+        const gelVal = isKual ? pc.gelombangKual : (pc.gelombangElim ?? pc.gelombangKual);
+        const banVal = isKual ? pc.bantalanKual : (pc.bantalanElim ?? pc.bantalanKual);
+        const tgtVal = isKual ? pc.targetKual : (pc.targetElim ?? pc.targetKual);
+        const gbtVal = isKual ? pc.gbtKualLabel : (pc.gbtElimLabel ?? pc.gbtKualLabel);
+
+        const gel = gelVal ? gelVal.toString() : (gbtVal?.includes("-") ? gbtVal.split("-")[0] : "-");
+        const ban = banVal
+          ? `${banVal}${tgtVal || ""}`
+          : (gbtVal?.includes("-") ? gbtVal.split("-").slice(1).join("-") : "-");
+        const gbt = (gbtVal && gbtVal !== "-")
+          ? gbtVal
+          : (gel !== "-" && ban !== "-" ? `${gel}-${ban}` : "-");
 
         const rambahanData = [];
         for (let num = 1; num <= numRambahan; num++) {
@@ -621,8 +649,9 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
         }
 
         return {
-          gelombang: gel ? gel.toString() : "-",
-          bantalan: ban ? ban.toString() : "-",
+          gelombang: gel,
+          bantalan: ban,
+          gbt,
           nama: p?.name || "-",
           kontingen: p?.kontingen || "-",
           totalSkor: "-",

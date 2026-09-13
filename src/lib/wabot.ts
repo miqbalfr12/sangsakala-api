@@ -1,4 +1,4 @@
-﻿export async function sendWhatsAppMessage(nomor: string, pesan: string): Promise<boolean> {
+export async function sendWhatsAppMessage(nomor: string, pesan: string): Promise<boolean> {
   const wabotUrl = process.env.WABOT_URL || "https://wabot.sangsakala.com/webhook-kirim";
   const wabotApiKey = process.env.WABOT_API_KEY || "SANGSAKALA_RAHASIA_123";
 
@@ -6,6 +6,11 @@
   let cleanNumber = nomor.replace(/[^0-9]/g, "");
   if (cleanNumber.startsWith("0")) {
     cleanNumber = "62" + cleanNumber.slice(1);
+  }
+
+  if (wabotUrl === "disabled" || process.env.DISABLE_WABOT === "true") {
+    console.log(`🔇 [WABOT-MOCK] Pesan ke ${cleanNumber} disimulasikan (Lokal terisolasi): "${pesan.slice(0, 60)}..."`);
+    return true;
   }
 
   if (!cleanNumber || cleanNumber.length < 9) {
