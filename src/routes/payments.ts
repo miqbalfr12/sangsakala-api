@@ -409,6 +409,7 @@ paymentsRouter.post("/upload-bukti", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const {
       orderId,
+      participantId,
       fileBase64,
       mimeType,
       fileName,
@@ -450,13 +451,27 @@ paymentsRouter.post("/upload-bukti", async (c) => {
     });
 
     for (const part of parts) {
-      await db
-        .update(participantCategories)
-        .set({
-          paymentStatus: "MENUNGGU_VALIDASI",
-          buktiUrl: allBuktiUrls,
-        })
-        .where(eq(participantCategories.participantId, part.id));
+      // Jika spesifik participantId dikirim dan bukan peserta ini, jangan sentuh peserta lain
+      if (participantId && part.uniqueId !== participantId && part.id !== participantId) {
+        continue;
+      }
+
+      const pCats = await db.query.participantCategories.findMany({
+        where: eq(participantCategories.participantId, part.id),
+      });
+
+      for (const pc of pCats) {
+        // PENTING: Jangan ubah status peserta yang sudah LUNAS!
+        if (pc.paymentStatus !== "LUNAS") {
+          await db
+            .update(participantCategories)
+            .set({
+              paymentStatus: "MENUNGGU_VALIDASI",
+              buktiUrl: allBuktiUrls,
+            })
+            .where(eq(participantCategories.id, pc.id));
+        }
+      }
 
       if (koordinator && !part.koordinatorName) {
         await db

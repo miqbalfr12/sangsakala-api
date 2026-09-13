@@ -361,29 +361,113 @@ registerRouter.post("/dashboard-data", async (c) => {
       rankingMap.set(`${r.participantId}-${r.categoryId}-${r.tahap?.toUpperCase()}`, r);
     }
 
-    let primaryStatus = "PENDING";
-    let primaryBukti = "";
-
     // Cek apakah ada bypass gratis untuk order ini
     const isFreeBypass = allOrderParts.some((p) => p.isFreeBypass);
-    let totalTagihan = 0;
 
-    if (!isFreeBypass) {
-      for (const p of allOrderParts) {
-        const pCats = pCatByPart.get(p.id) || [];
+    let totalTagihan = 0;
+    let totalLunas = 0;
+    let totalBelumBayar = 0;
+    const partPriceMap = new Map<string, number>();
+
+    for (const p of allOrderParts) {
+      const pCats = pCatByPart.get(p.id) || [];
+      let partPrice = 0;
+      if (!isFreeBypass) {
         for (const pc of pCats) {
           const cat = catMap.get(pc.categoryId);
           const slug = cat?.slug?.toLowerCase() || "";
           const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
           const price = cat?.price ?? (isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000);
-          totalTagihan += price;
+          partPrice += price;
+        }
+        if (partPrice === 0 && p.totalPrice) {
+          partPrice = p.totalPrice;
         }
       }
+      partPriceMap.set(p.id, partPrice);
+      totalTagihan += partPrice;
 
-      // Jika kategori tidak ditemukan atau 0, gunakan totalPrice yang tersimpan jika ada
-      if (totalTagihan === 0 && allOrderParts[0]?.totalPrice) {
-        totalTagihan = allOrderParts[0].totalPrice;
+      const pStatus = (pCats[0]?.paymentStatus || "PENDING").toUpperCase();
+      if (pStatus === "LUNAS" || isFreeBypass) {
+        totalLunas += partPrice;
+      } else {
+        totalBelumBayar += partPrice;
       }
+    }
+
+    if (totalTagihan === 0 && allOrderParts[0]?.totalPrice) {
+      totalTagihan = allOrderParts[0].totalPrice;
+      if (totalBelumBayar === 0 && totalLunas === 0) {
+        totalBelumBayar = totalTagihan;
+      }
+    }
+
+    // Evaluasi status keseluruhan order (jika salah satu pending, order belum lunas)
+    const hasDitolak = allOrderParts.some((p) => {
+      const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
+      return st === "DITOLAK";
+    });
+    const hasPending = allOrderParts.some((p) => {
+      const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
+      return st === "PENDING";
+    });
+    const hasMenunggu = allOrderParts.some((p) => {
+      const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
+      return st === "MENUNGGU_VALIDASI";
+    });
+    const allLunas = allOrderParts.every((p) => {
+      const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
+      return st === "LUNAS";
+    });
+
+    let orderStatus = "PENDING";
+    if (isFreeBypass || allLunas) {
+      orderStatus = "LUNAS";
+    } else if (hasDitolak) {
+      orderStatus = "DITOLAK";
+    } else if (hasPending) {
+      orderStatus = "PENDING";
+    } else if (hasMenunggu) {
+      orderStatus = "MENUNGGU_VALIDASI";
+    }
+
+    let orderBukti = "";
+    if (allLunas) {
+      for (const p of allOrderParts) {
+        const b = pCatByPart.get(p.id)?.[0]?.buktiUrl;
+        if (b) {
+          orderBukti = b;
+          break;
+        }
+      }
+    } else {
+      const unpaidBuktis: string[] = [];
+      for (const p of allOrderParts) {
+        const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
+        if (st !== "LUNAS") {
+          const b = pCatByPart.get(p.id)?.[0]?.buktiUrl;
+          if (b) unpaidBuktis.push(b);
+        }
+      }
+      orderBukti = unpaidBuktis.join(",");
+    }
+
+    // Cek apakah id query adalah peserta perorangan spesifik
+    const queriedPart = allOrderParts.find((p) => p.uniqueId === id || p.id === id);
+
+    let primaryStatus = orderStatus;
+    let primaryBukti = orderBukti;
+    let primaryTotal = isFreeBypass ? 0 : (totalBelumBayar > 0 ? totalBelumBayar : totalTagihan);
+
+    if (queriedPart) {
+      const qPCats = pCatByPart.get(queriedPart.id) || [];
+      const qStatus = (qPCats[0]?.paymentStatus || "PENDING").toUpperCase();
+      const qBukti = qPCats[0]?.buktiUrl || "";
+      const qPrice = partPriceMap.get(queriedPart.id) || 0;
+
+      primaryStatus = isFreeBypass ? "LUNAS" : qStatus;
+      primaryBukti = qBukti;
+      primaryTotal = isFreeBypass ? 0 : qPrice;
     }
 
     const orderKoordinator =
@@ -397,13 +481,7 @@ registerRouter.post("/dashboard-data", async (c) => {
       const primaryPCat = pCats[0];
       const status = (primaryPCat?.paymentStatus || "PENDING").toUpperCase();
       const bukti = primaryPCat?.buktiUrl || "";
-
-      if (status !== "PENDING" && primaryStatus === "PENDING") {
-        primaryStatus = status;
-      }
-      if (bukti && !primaryBukti) {
-        primaryBukti = bukti;
-      }
+      const partPrice = partPriceMap.get(p.id) || 0;
 
       const catNames = pCats
         .map((pc) => catMap.get(pc.categoryId)?.name || "Kategori")
@@ -566,9 +644,9 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Foto": p.fotoUrl || (primaryPCat?.fotoAbsenUrl ? `https://api.sangsakala.com${primaryPCat.fotoAbsenUrl}` : ""),
         "fotoUrl": p.fotoUrl || (primaryPCat?.fotoAbsenUrl ? `https://api.sangsakala.com${primaryPCat.fotoAbsenUrl}` : ""),
         "fotoAbsenUrl": primaryPCat?.fotoAbsenUrl ? `https://api.sangsakala.com${primaryPCat.fotoAbsenUrl}` : "",
-        "Status Tagihan": status,
+        "Status Tagihan": isFreeBypass ? "LUNAS" : status,
         "Bukti Pembayaran": bukti,
-        "Total Tagihan": totalTagihan.toString(),
+        "Total Tagihan": isFreeBypass ? "0" : partPrice.toString(),
         "Kehadiran": primaryPCat?.hadir ? "Hadir" : "Belum",
         "Koordinator": p.koordinatorName || orderKoordinator,
         "isFreeBypass": isFreeBypass,
@@ -579,7 +657,12 @@ registerRouter.post("/dashboard-data", async (c) => {
       orderId: allOrderParts[0]?.orderId || id,
       statusTagihan: primaryStatus,
       buktiUrl: primaryBukti,
-      total: totalTagihan,
+      total: primaryTotal,
+      totalTagihan,
+      totalBelumBayar,
+      totalLunas,
+      hasPendingParticipants: !allLunas,
+      orderStatus,
       koordinator: orderKoordinator,
       isFreeBypass,
       participants: participantsList,
