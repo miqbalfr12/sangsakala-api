@@ -104,6 +104,11 @@ export const participants = pgTable("participants", {
 
   // Data Pendaftaran Kolektif & Transaksi
   koordinatorName: text("koordinator_name"),
+  koordinatorWhatsapp: text("koordinator_whatsapp"),
+  koordinatorEmail: text("koordinator_email"),
+  koordinatorKlub: text("koordinator_klub"),
+  koordinatorProvinsi: text("koordinator_provinsi"),
+  koordinatorKabupatenKota: text("koordinator_kabupaten_kota"),
   registrationType: text("registration_type").default("Individu"),
   totalPrice: integer("total_price").default(0),
   isFreeBypass: boolean("is_free_bypass").notNull().default(false),

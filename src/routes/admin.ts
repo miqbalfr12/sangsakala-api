@@ -120,6 +120,13 @@ adminRouter.get("/participants", async (c) => {
       pCatMap.set(pc.participantId, list);
     }
 
+    const orderCountMap = new Map<string, number>();
+    for (const p of allParts) {
+      if (p.orderId) {
+        orderCountMap.set(p.orderId, (orderCountMap.get(p.orderId) || 0) + 1);
+      }
+    }
+
     let filtered = allParts.map((p, idx) => {
       const pCats = pCatMap.get(p.id) || [];
       const primary = pCats[0];
@@ -144,6 +151,7 @@ adminRouter.get("/participants", async (c) => {
         uniqueId: p.uniqueId,
         name: p.name,
         orderId: p.orderId,
+        orderMembersCount: orderCountMap.get(p.orderId) || 1,
         kontingen: p.kontingen || "-",
         sekolah: p.asalSekolah || "-",
         asalSekolah: p.asalSekolah || "-",
@@ -155,6 +163,11 @@ adminRouter.get("/participants", async (c) => {
         provinsi: p.provinsi || "-",
         kabupatenKota: p.kabupatenKota || "-",
         koordinatorName: p.koordinatorName || "-",
+        koordinatorWhatsapp: p.koordinatorWhatsapp || "-",
+        koordinatorEmail: p.koordinatorEmail || "-",
+        koordinatorKlub: p.koordinatorKlub || "-",
+        koordinatorProvinsi: p.koordinatorProvinsi || "-",
+        koordinatorKabupatenKota: p.koordinatorKabupatenKota || "-",
         registrationType: p.registrationType || "Individu",
         totalPrice: p.totalPrice || 0,
         primaryStatus: primary?.paymentStatus || "PENDING",
@@ -174,6 +187,9 @@ adminRouter.get("/participants", async (c) => {
           p.orderId.toLowerCase().includes(q) ||
           (p.nisn && p.nisn.toLowerCase().includes(q)) ||
           (p.koordinatorName && p.koordinatorName.toLowerCase().includes(q)) ||
+          (p.koordinatorWhatsapp && p.koordinatorWhatsapp.toLowerCase().includes(q)) ||
+          (p.koordinatorKlub && p.koordinatorKlub.toLowerCase().includes(q)) ||
+          (p.whatsapp && p.whatsapp.toLowerCase().includes(q)) ||
           (p.provinsi && p.provinsi.toLowerCase().includes(q)) ||
           (p.kabupatenKota && p.kabupatenKota.toLowerCase().includes(q))
       );
@@ -203,6 +219,199 @@ adminRouter.get("/participants", async (c) => {
 });
 
 // ==========================================
+// 2B. GET /admin/orders-summary
+// Daftar Ringkasan Order ID untuk Pilihan Gabung / Tambah Peserta
+// ==========================================
+adminRouter.get("/orders-summary", async (c) => {
+  try {
+    const allParts = await db.query.participants.findMany({
+      columns: {
+        orderId: true,
+        koordinatorName: true,
+        koordinatorWhatsapp: true,
+        koordinatorEmail: true,
+        koordinatorKlub: true,
+        koordinatorProvinsi: true,
+        koordinatorKabupatenKota: true,
+        registrationType: true,
+      },
+    });
+
+    const orderMap = new Map<string, any>();
+    for (const p of allParts) {
+      if (!p.orderId) continue;
+      if (!orderMap.has(p.orderId)) {
+        orderMap.set(p.orderId, {
+          orderId: p.orderId,
+          koordinatorName: p.koordinatorName || "-",
+          koordinatorWhatsapp: p.koordinatorWhatsapp || "-",
+          koordinatorEmail: p.koordinatorEmail || "-",
+          koordinatorKlub: p.koordinatorKlub || "-",
+          koordinatorProvinsi: p.koordinatorProvinsi || "-",
+          koordinatorKabupatenKota: p.koordinatorKabupatenKota || "-",
+          registrationType: p.registrationType || "Individu",
+          count: 0,
+        });
+      }
+      orderMap.get(p.orderId).count += 1;
+    }
+
+    const orders = Array.from(orderMap.values()).sort((a, b) => b.count - a.count);
+    return c.json({ success: true, orders });
+  } catch (err: any) {
+    return c.json({ success: false, message: err.message }, 500);
+  }
+});
+
+// ==========================================
+// 2C. POST /admin/participants
+// Tambah Peserta / Official Manual (Bisa gabung ke Order existing atau buat Order baru)
+// ==========================================
+adminRouter.post("/participants", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const {
+      name,
+      gender = "L",
+      birthDate,
+      nisn,
+      whatsapp,
+      email,
+      kontingen,
+      asalSekolah,
+      provinsi,
+      kabupatenKota,
+      categoryIds, // string[] atau string
+      paymentStatus = "LUNAS",
+      targetMode = "NEW_ORDER", // "EXISTING_ORDER" | "NEW_ORDER"
+      orderId,
+      koordinatorName,
+      koordinatorWhatsapp,
+      koordinatorEmail,
+      koordinatorKlub,
+      koordinatorProvinsi,
+      koordinatorKabupatenKota,
+    } = body;
+
+    if (!name || !name.trim()) {
+      return c.json({ success: false, message: "Nama peserta wajib diisi" }, 400);
+    }
+
+    const event = await db.query.events.findFirst({
+      where: eq(events.slug, DEFAULT_EVENT_SLUG),
+    });
+    if (!event) {
+      return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 404);
+    }
+
+    let finalOrderId = orderId ? orderId.trim() : "";
+    let finalKoordName = koordinatorName;
+    let finalKoordWa = koordinatorWhatsapp;
+    let finalKoordMail = koordinatorEmail;
+    let finalKoordKlub = koordinatorKlub;
+    let finalKoordProv = koordinatorProvinsi;
+    let finalKoordKabKota = koordinatorKabupatenKota;
+    let regType = "Individu";
+
+    if (targetMode === "EXISTING_ORDER" && finalOrderId) {
+      // Ambil data order tujuan dari salah satu anggota yang sudah ada
+      const existingOrderPart = await db.query.participants.findFirst({
+        where: eq(participants.orderId, finalOrderId),
+      });
+      if (existingOrderPart) {
+        finalKoordName = finalKoordName || existingOrderPart.koordinatorName;
+        finalKoordWa = finalKoordWa || existingOrderPart.koordinatorWhatsapp;
+        finalKoordMail = finalKoordMail || existingOrderPart.koordinatorEmail;
+        finalKoordKlub = finalKoordKlub || existingOrderPart.koordinatorKlub;
+        finalKoordProv = finalKoordProv || existingOrderPart.koordinatorProvinsi;
+        finalKoordKabKota = finalKoordKabKota || existingOrderPart.koordinatorKabupatenKota;
+        regType = "Kolektif";
+      }
+    } else {
+      if (!finalOrderId) {
+        finalOrderId = `ORD-ADM-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+      }
+      finalKoordName = finalKoordName || name;
+      finalKoordWa = finalKoordWa || whatsapp || null;
+      finalKoordMail = finalKoordMail || email || null;
+      finalKoordKlub = finalKoordKlub || kontingen || null;
+      finalKoordProv = finalKoordProv || provinsi || null;
+      finalKoordKabKota = finalKoordKabKota || kabupatenKota || null;
+    }
+
+    // Generate Unique ID Atlet: P-XXXXXX
+    const uniqueId = `P-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+
+    // Simpan peserta baru
+    const [newParticipant] = await db
+      .insert(participants)
+      .values({
+        uniqueId,
+        eventId: event.id,
+        orderId: finalOrderId,
+        name: name.trim(),
+        gender: gender || "L",
+        birthDate: birthDate ? (parseDateToISO(birthDate) || null) : null,
+        nisn: nisn ? nisn.trim() : null,
+        whatsapp: whatsapp || null,
+        email: email || null,
+        kontingen: kontingen || finalKoordKlub || null,
+        asalSekolah: asalSekolah || null,
+        provinsi: provinsi || finalKoordProv || null,
+        kabupatenKota: kabupatenKota || finalKoordKabKota || null,
+        koordinatorName: finalKoordName,
+        koordinatorWhatsapp: finalKoordWa,
+        koordinatorEmail: finalKoordMail,
+        koordinatorKlub: finalKoordKlub,
+        koordinatorProvinsi: finalKoordProv,
+        koordinatorKabupatenKota: finalKoordKabKota,
+        registrationType: regType,
+        totalPrice: 0,
+      })
+      .returning();
+
+    // Daftarkan kategori
+    const catList: string[] = Array.isArray(categoryIds) ? categoryIds : (categoryIds ? [categoryIds] : []);
+    for (const catId of catList) {
+      if (!catId) continue;
+      const catObj = await db.query.eventCategories.findFirst({
+        where: or(eq(eventCategories.id, catId), eq(eventCategories.slug, catId)),
+      });
+      if (catObj) {
+        await db.insert(participantCategories).values({
+          participantId: newParticipant.id,
+          categoryId: catObj.id,
+          paymentStatus: paymentStatus || "LUNAS",
+          hadir: false,
+        });
+      }
+    }
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "create_manual_participant",
+      userName: "Admin",
+      detail: {
+        participantId: newParticipant.id,
+        uniqueId: newParticipant.uniqueId,
+        name: newParticipant.name,
+        orderId: newParticipant.orderId,
+        categoryIds: catList,
+      },
+    });
+
+    return c.json({
+      success: true,
+      message: `Peserta ${newParticipant.name} (${newParticipant.uniqueId}) berhasil ditambahkan ke ${finalOrderId}`,
+      participant: newParticipant,
+    });
+  } catch (error: any) {
+    console.error("❌ [Admin Add Participant Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
 // 3. PATCH /admin/participants/:id
 // Inline & Full Edit Biodata Peserta & Audit Trail
 // ==========================================
@@ -223,6 +432,14 @@ adminRouter.patch("/participants/:id", async (c) => {
       kabupatenKota,
       status,
       hadir,
+      orderId,
+      koordinatorName,
+      koordinatorWhatsapp,
+      koordinatorEmail,
+      koordinatorKlub,
+      koordinatorProvinsi,
+      koordinatorKabupatenKota,
+      updateAllInOrder = false,
     } = body;
 
     const existing = await db.query.participants.findFirst({
@@ -233,6 +450,35 @@ adminRouter.patch("/participants/:id", async (c) => {
       return c.json({ success: false, message: "Peserta tidak ditemukan" }, 404);
     }
 
+    // Penanganan Penggabungan / Pindah Order ID
+    let finalOrderId = existing.orderId;
+    let newKoordName = koordinatorName !== undefined ? koordinatorName : existing.koordinatorName;
+    let newKoordWa = koordinatorWhatsapp !== undefined ? koordinatorWhatsapp : existing.koordinatorWhatsapp;
+    let newKoordMail = koordinatorEmail !== undefined ? koordinatorEmail : existing.koordinatorEmail;
+    let newKoordKlub = koordinatorKlub !== undefined ? koordinatorKlub : existing.koordinatorKlub;
+    let newKoordProv = koordinatorProvinsi !== undefined ? koordinatorProvinsi : existing.koordinatorProvinsi;
+    let newKoordKabKota = koordinatorKabupatenKota !== undefined ? koordinatorKabupatenKota : existing.koordinatorKabupatenKota;
+    let newRegType = existing.registrationType;
+
+    if (orderId && orderId.trim() !== existing.orderId) {
+      finalOrderId = orderId.trim();
+      // Cari data koordinator dari Order tujuan
+      const targetOrderPart = await db.query.participants.findFirst({
+        where: eq(participants.orderId, finalOrderId),
+      });
+      if (targetOrderPart) {
+        newKoordName = targetOrderPart.koordinatorName;
+        newKoordWa = targetOrderPart.koordinatorWhatsapp;
+        newKoordMail = targetOrderPart.koordinatorEmail;
+        newKoordKlub = targetOrderPart.koordinatorKlub;
+        newKoordProv = targetOrderPart.koordinatorProvinsi;
+        newKoordKabKota = targetOrderPart.koordinatorKabupatenKota;
+        newRegType = "Kolektif";
+      }
+      // Catatan: kontingen, provinsi, kabupatenKota atlet TIDAK ditimpa otomatis, sesuai instruksi user.
+    }
+
+    // Update data peserta saat ini
     await db
       .update(participants)
       .set({
@@ -246,8 +492,31 @@ adminRouter.patch("/participants/:id", async (c) => {
         asalSekolah: asalSekolah !== undefined ? asalSekolah : existing.asalSekolah,
         provinsi: provinsi !== undefined ? provinsi : existing.provinsi,
         kabupatenKota: kabupatenKota !== undefined ? kabupatenKota : existing.kabupatenKota,
+        orderId: finalOrderId,
+        koordinatorName: newKoordName,
+        koordinatorWhatsapp: newKoordWa,
+        koordinatorEmail: newKoordMail,
+        koordinatorKlub: newKoordKlub,
+        koordinatorProvinsi: newKoordProv,
+        koordinatorKabupatenKota: newKoordKabKota,
+        registrationType: newRegType,
       })
       .where(eq(participants.id, id));
+
+    // Jika admin mencentang "updateAllInOrder", terapkan update koordinator ke SELURUH peserta dalam Order ID ini
+    if (updateAllInOrder && existing.orderId) {
+      await db
+        .update(participants)
+        .set({
+          koordinatorName: newKoordName,
+          koordinatorWhatsapp: newKoordWa,
+          koordinatorEmail: newKoordMail,
+          koordinatorKlub: newKoordKlub,
+          koordinatorProvinsi: newKoordProv,
+          koordinatorKabupatenKota: newKoordKabKota,
+        })
+        .where(eq(participants.orderId, finalOrderId));
+    }
 
     // Jika admin mengubah status pembayaran atau kehadiran secara global untuk peserta ini
     if (status !== undefined || hadir !== undefined) {
@@ -270,8 +539,8 @@ adminRouter.patch("/participants/:id", async (c) => {
       detail: {
         participantId: id,
         uniqueId: existing.uniqueId,
-        before: { name: existing.name, kontingen: existing.kontingen, nisn: existing.nisn, birthDate: existing.birthDate },
-        after: { name, kontingen, status, hadir, nisn, birthDate },
+        before: { name: existing.name, kontingen: existing.kontingen, orderId: existing.orderId },
+        after: { name, kontingen, orderId: finalOrderId, updateAllInOrder },
       },
     });
 

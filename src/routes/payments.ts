@@ -117,7 +117,9 @@ paymentsRouter.get("/pending", async (c) => {
           jumlahSlotsPeserta: 0,
           jumlahSlotsOfficial: 0,
           pesertaList: [],
-          email: part.email || "-",
+          whatsapp: part.koordinatorWhatsapp || part.whatsapp || "-",
+          email: part.koordinatorEmail || part.email || "-",
+          klub: part.koordinatorKlub || part.kontingen || "-",
           isFreeBypass: part.isFreeBypass || false,
         };
       }
@@ -353,7 +355,7 @@ paymentsRouter.post("/reject", async (c) => {
 
     if (affectedParts.length > 0) {
       const p0 = affectedParts[0];
-      recipientPhone = (p0.whatsapp || "").toString().replace(/[^0-9]/g, "");
+      recipientPhone = (p0.koordinatorWhatsapp || p0.whatsapp || "").toString().replace(/[^0-9]/g, "");
       recipientName = p0.koordinatorName || p0.name || "Peserta";
       const isIndividu = p0.registrationType === "Individu" || affectedParts.length === 1;
       const dashboardParam = isIndividu && p0.uniqueId

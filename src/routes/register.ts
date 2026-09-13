@@ -51,6 +51,24 @@ registerRouter.post("/", async (c) => {
       const uniqueId =
         p.uniqueId || `P-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
+      const regType = data.registrationType || (data.participants.length > 1 ? "Kolektif" : "Individu");
+      const isIndividu = regType === "Individu";
+
+      // Identitas Koordinator (Pemesan)
+      const koordName = data.koordinatorName || (isIndividu ? p.name : data.klub || p.name);
+      const koordWa = data.whatsapp || (isIndividu ? p.whatsapp : null);
+      const koordMail = data.email || (isIndividu ? p.email : null);
+      const koordKlub = data.klub || null;
+      const koordProv = data.provinsi || null;
+      const koordKabKota = data.kabupatenKota || null;
+
+      // Identitas Atlet (dengan fallback ke koordinator jika tidak diisi khusus)
+      const partKlub = p.kontingen || p.klub || koordKlub || null;
+      const partProv = p.provinsi || koordProv || null;
+      const partKabKota = p.kabupatenKota || koordKabKota || null;
+      const partWa = p.whatsapp || (isIndividu ? koordWa : null);
+      const partMail = p.email || (isIndividu ? koordMail : null);
+
       // Simpan atau update peserta di tabel participants
       let [participant] = await db
         .insert(participants)
@@ -59,29 +77,45 @@ registerRouter.post("/", async (c) => {
           eventId: event.id,
           orderId: data.orderId,
           name: p.name,
-          email: data.email || null,
-          whatsapp: data.whatsapp || null,
-          kontingen: data.klub || null,
+          email: partMail,
+          whatsapp: partWa,
+          kontingen: partKlub,
           asalSekolah: p.asalSekolah || null,
           nisn: p.nisn || null,
           birthDate: p.birthDate || null,
           ageAtEvent: p.ageAtEvent ? Number(p.ageAtEvent) : null,
           gender: p.gender || null,
-          provinsi: data.provinsi || null,
-          kabupatenKota: data.kabupatenKota || null,
-          koordinatorName: data.koordinatorName || (data.registrationType === "Individu" ? p.name : data.klub || p.name),
-          registrationType: data.registrationType || (data.participants.length > 1 ? "Kolektif" : "Individu"),
+          provinsi: partProv,
+          kabupatenKota: partKabKota,
+
+          // Data Pendaftaran Kolektif & Transaksi
+          koordinatorName: koordName,
+          koordinatorWhatsapp: koordWa,
+          koordinatorEmail: koordMail,
+          koordinatorKlub: koordKlub,
+          koordinatorProvinsi: koordProv,
+          koordinatorKabupatenKota: koordKabKota,
+          registrationType: regType,
           totalPrice: data.totalPrice ? Number(data.totalPrice) : 0,
         })
         .onConflictDoUpdate({
           target: participants.uniqueId,
           set: {
             name: p.name,
-            kontingen: data.klub || null,
+            email: partMail,
+            whatsapp: partWa,
+            kontingen: partKlub,
             asalSekolah: p.asalSekolah || null,
             nisn: p.nisn || null,
-            koordinatorName: data.koordinatorName || (data.registrationType === "Individu" ? p.name : data.klub || p.name),
-            registrationType: data.registrationType || (data.participants.length > 1 ? "Kolektif" : "Individu"),
+            provinsi: partProv,
+            kabupatenKota: partKabKota,
+            koordinatorName: koordName,
+            koordinatorWhatsapp: koordWa,
+            koordinatorEmail: koordMail,
+            koordinatorKlub: koordKlub,
+            koordinatorProvinsi: koordProv,
+            koordinatorKabupatenKota: koordKabKota,
+            registrationType: regType,
             totalPrice: data.totalPrice ? Number(data.totalPrice) : 0,
           },
         })
