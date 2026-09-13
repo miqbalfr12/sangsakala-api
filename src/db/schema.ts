@@ -78,6 +78,7 @@ export const eventCategories = pgTable("event_categories", {
   targetPerBantalanAduan: integer("target_per_bantalan_aduan").notNull().default(2),
   gelombangAduan: integer("gelombang_aduan").notNull().default(1),
   isAduanLocked: boolean("is_aduan_locked").notNull().default(true), // true = DRAFT, false = PUBLISHED
+  aduanRoundsConfig: jsonb("aduan_rounds_config"),
 
   // Harga Kategori (Default 185.000, Official 65.000, Demo 10.000)
   price: integer("price").notNull().default(185000),

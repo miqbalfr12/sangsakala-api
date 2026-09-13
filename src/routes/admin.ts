@@ -2949,6 +2949,7 @@ interface AduanRoundPlan {
   shortTitle: string;
   matchesCount: number;
   buttsCount: number;
+  gelombang: number;
   startBantalan: number;
   endBantalan: number;
   matches: AduanMatchPlan[];
@@ -2956,15 +2957,47 @@ interface AduanRoundPlan {
 
 function buildAduanRoundsPlan(
   quotaAduan: number,
-  gelombang: number,
-  startBantalan: number,
+  defaultGelombang: number,
+  defaultStartBantalan: number,
   sourceParticipants: any[],
-  existingMatches: any[] = []
-): { rounds: AduanRoundPlan[]; matches: AduanMatchPlan[]; activeButts: number } {
+  existingMatches: any[] = [],
+  roundsConfig?: Record<string, { gelombang: number; startBantalan: number }>
+): {
+  rounds: AduanRoundPlan[];
+  matches: AduanMatchPlan[];
+  activeButts: number;
+  roundsConfig: Record<string, { gelombang: number; startBantalan: number }>;
+} {
   // Standar turnamen FESPATI adalah 16 Besar (fallback ke 16 jika kuota 32 atau lainnya)
   const baganSize = [4, 8].includes(quotaAduan) ? quotaAduan : 16;
   const existingMap = new Map(existingMatches.map((m) => [m.matchNumber, m]));
   const partMap = new Map(sourceParticipants.filter(Boolean).map((p) => [p.id, p]));
+
+  const getRoundConfig = (roundKey: string, matchNumbers: number[]) => {
+    if (roundsConfig && roundsConfig[roundKey]) {
+      const g = Number(roundsConfig[roundKey].gelombang);
+      const sb = Number(roundsConfig[roundKey].startBantalan);
+      return {
+        gelombang: !isNaN(g) && g > 0 ? g : defaultGelombang,
+        startBantalan: !isNaN(sb) && sb > 0 ? sb : defaultStartBantalan,
+      };
+    }
+    const roundExisting = existingMatches.filter(
+      (em) => matchNumbers.includes(em.matchNumber) && em.bantalan !== null && em.bantalan !== undefined
+    );
+    if (roundExisting.length > 0) {
+      const rG = roundExisting[0].gelombang || defaultGelombang;
+      const minBt = Math.min(...roundExisting.map((em) => em.bantalan!));
+      return {
+        gelombang: rG,
+        startBantalan: minBt,
+      };
+    }
+    return {
+      gelombang: defaultGelombang,
+      startBantalan: defaultStartBantalan,
+    };
+  };
 
   const rounds: AduanRoundPlan[] = [];
   const allMatches: AduanMatchPlan[] = [];
@@ -2982,8 +3015,9 @@ function buildAduanRoundsPlan(
       { m: 8, sA: 6, sB: 11 },
     ];
 
+    const r16Cfg = getRoundConfig("r16", [1, 2, 3, 4, 5, 6, 7, 8]);
     const r16Matches: AduanMatchPlan[] = r16Pairings.map((pair, idx) => {
-      const buttNum = startBantalan + idx;
+      const buttNum = r16Cfg.startBantalan + idx;
       const ex = existingMap.get(pair.m);
       const pA = ex?.participantAId ? partMap.get(ex.participantAId) || sourceParticipants[pair.sA - 1] : sourceParticipants[pair.sA - 1] || null;
       const pB = ex?.participantBId ? partMap.get(ex.participantBId) || sourceParticipants[pair.sB - 1] : sourceParticipants[pair.sB - 1] || null;
@@ -2992,11 +3026,11 @@ function buildAduanRoundsPlan(
         matchNumber: pair.m,
         round: "Babak 1/8",
         roundKey: "r16",
-        gelombang,
+        gelombang: r16Cfg.gelombang,
         bantalan: buttNum,
         targetFaceA: "A",
         targetFaceB: "B",
-        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        slotLabel: `${r16Cfg.gelombang}-${buttNum} (Target A vs B)`,
         seedA: pair.sA,
         seedB: pair.sB,
         feederA: `Seed #${pair.sA}`,
@@ -3018,8 +3052,9 @@ function buildAduanRoundsPlan(
       shortTitle: "16 Besar",
       matchesCount: 8,
       buttsCount: 8,
-      startBantalan,
-      endBantalan: startBantalan + 7,
+      gelombang: r16Cfg.gelombang,
+      startBantalan: r16Cfg.startBantalan,
+      endBantalan: r16Cfg.startBantalan + 7,
       matches: r16Matches,
     });
 
@@ -3031,8 +3066,9 @@ function buildAduanRoundsPlan(
       { m: 12, fA: "Pemenang M7", fB: "Pemenang M8", feederM1: 7, feederM2: 8 },
     ];
 
+    const r8Cfg = getRoundConfig("r8", [9, 10, 11, 12]);
     const r8Matches: AduanMatchPlan[] = r8Pairings.map((pair, idx) => {
-      const buttNum = startBantalan + idx;
+      const buttNum = r8Cfg.startBantalan + idx;
       const ex = existingMap.get(pair.m);
       const m1Ex = existingMap.get(pair.feederM1);
       const m2Ex = existingMap.get(pair.feederM2);
@@ -3053,11 +3089,11 @@ function buildAduanRoundsPlan(
         matchNumber: pair.m,
         round: "Perempat Final",
         roundKey: "r8",
-        gelombang,
+        gelombang: r8Cfg.gelombang,
         bantalan: buttNum,
         targetFaceA: "A",
         targetFaceB: "B",
-        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        slotLabel: `${r8Cfg.gelombang}-${buttNum} (Target A vs B)`,
         seedA: null,
         seedB: null,
         feederA: pair.fA,
@@ -3079,8 +3115,9 @@ function buildAduanRoundsPlan(
       shortTitle: "8 Besar",
       matchesCount: 4,
       buttsCount: 4,
-      startBantalan,
-      endBantalan: startBantalan + 3,
+      gelombang: r8Cfg.gelombang,
+      startBantalan: r8Cfg.startBantalan,
+      endBantalan: r8Cfg.startBantalan + 3,
       matches: r8Matches,
     });
 
@@ -3090,8 +3127,9 @@ function buildAduanRoundsPlan(
       { m: 14, fA: "Pemenang M11", fB: "Pemenang M12", feederM1: 11, feederM2: 12 },
     ];
 
+    const r4Cfg = getRoundConfig("r4", [13, 14]);
     const r4Matches: AduanMatchPlan[] = r4Pairings.map((pair, idx) => {
-      const buttNum = startBantalan + idx;
+      const buttNum = r4Cfg.startBantalan + idx;
       const ex = existingMap.get(pair.m);
       const m1Ex = existingMap.get(pair.feederM1);
       const m2Ex = existingMap.get(pair.feederM2);
@@ -3112,11 +3150,11 @@ function buildAduanRoundsPlan(
         matchNumber: pair.m,
         round: "Semifinal",
         roundKey: "r4",
-        gelombang,
+        gelombang: r4Cfg.gelombang,
         bantalan: buttNum,
         targetFaceA: "A",
         targetFaceB: "B",
-        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        slotLabel: `${r4Cfg.gelombang}-${buttNum} (Target A vs B)`,
         seedA: null,
         seedB: null,
         feederA: pair.fA,
@@ -3138,12 +3176,14 @@ function buildAduanRoundsPlan(
       shortTitle: "Semifinal",
       matchesCount: 2,
       buttsCount: 2,
-      startBantalan,
-      endBantalan: startBantalan + 1,
+      gelombang: r4Cfg.gelombang,
+      startBantalan: r4Cfg.startBantalan,
+      endBantalan: r4Cfg.startBantalan + 1,
       matches: r4Matches,
     });
 
     // 4. Final & Perebutan Juara 3 (2 Besar) - 2 Matches (M15 - M16)
+    const finalCfg = getRoundConfig("final", [15, 16]);
     const ex13 = existingMap.get(13);
     const ex14 = existingMap.get(14);
     const loser13 = ex13?.status === "DONE" && ex13?.winnerId
@@ -3161,11 +3201,11 @@ function buildAduanRoundsPlan(
       matchNumber: 15,
       round: "Perebutan Juara 3",
       roundKey: "j3",
-      gelombang,
-      bantalan: startBantalan,
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan,
       targetFaceA: "A",
       targetFaceB: "B",
-      slotLabel: `${gelombang}-${startBantalan} (Target A vs B)`,
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan} (Target A vs B)`,
       seedA: null,
       seedB: null,
       feederA: "Kalah Semifinal 1 (M13)",
@@ -3186,11 +3226,11 @@ function buildAduanRoundsPlan(
       matchNumber: 16,
       round: "Final Emas (Juara 1 & 2)",
       roundKey: "final",
-      gelombang,
-      bantalan: startBantalan + 1,
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan + 1,
       targetFaceA: "A",
       targetFaceB: "B",
-      slotLabel: `${gelombang}-${startBantalan + 1} (Target A vs B)`,
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan + 1} (Target A vs B)`,
       seedA: null,
       seedB: null,
       feederA: "Pemenang Semifinal 1 (M13)",
@@ -3211,8 +3251,9 @@ function buildAduanRoundsPlan(
       shortTitle: "Final & Juara 3",
       matchesCount: 2,
       buttsCount: 2,
-      startBantalan,
-      endBantalan: startBantalan + 1,
+      gelombang: finalCfg.gelombang,
+      startBantalan: finalCfg.startBantalan,
+      endBantalan: finalCfg.startBantalan + 1,
       matches: [m15, m16],
     });
   } else if (baganSize === 8) {
@@ -3223,8 +3264,9 @@ function buildAduanRoundsPlan(
       { m: 3, sA: 2, sB: 7 },
       { m: 4, sA: 3, sB: 6 },
     ];
+    const r8Cfg = getRoundConfig("r8", [1, 2, 3, 4]);
     const r8Matches: AduanMatchPlan[] = r8Pairings.map((pair, idx) => {
-      const buttNum = startBantalan + idx;
+      const buttNum = r8Cfg.startBantalan + idx;
       const ex = existingMap.get(pair.m);
       const pA = ex?.participantAId ? partMap.get(ex.participantAId) || sourceParticipants[pair.sA - 1] : sourceParticipants[pair.sA - 1] || null;
       const pB = ex?.participantBId ? partMap.get(ex.participantBId) || sourceParticipants[pair.sB - 1] : sourceParticipants[pair.sB - 1] || null;
@@ -3233,11 +3275,11 @@ function buildAduanRoundsPlan(
         matchNumber: pair.m,
         round: "Perempat Final",
         roundKey: "r8",
-        gelombang,
+        gelombang: r8Cfg.gelombang,
         bantalan: buttNum,
         targetFaceA: "A",
         targetFaceB: "B",
-        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        slotLabel: `${r8Cfg.gelombang}-${buttNum} (Target A vs B)`,
         seedA: pair.sA,
         seedB: pair.sB,
         feederA: `Seed #${pair.sA}`,
@@ -3259,8 +3301,9 @@ function buildAduanRoundsPlan(
       shortTitle: "8 Besar",
       matchesCount: 4,
       buttsCount: 4,
-      startBantalan,
-      endBantalan: startBantalan + 3,
+      gelombang: r8Cfg.gelombang,
+      startBantalan: r8Cfg.startBantalan,
+      endBantalan: r8Cfg.startBantalan + 3,
       matches: r8Matches,
     });
 
@@ -3268,8 +3311,9 @@ function buildAduanRoundsPlan(
       { m: 5, fA: "Pemenang M1", fB: "Pemenang M2", feederM1: 1, feederM2: 2 },
       { m: 6, fA: "Pemenang M3", fB: "Pemenang M4", feederM1: 3, feederM2: 4 },
     ];
+    const r4Cfg = getRoundConfig("r4", [5, 6]);
     const r4Matches: AduanMatchPlan[] = r4Pairings.map((pair, idx) => {
-      const buttNum = startBantalan + idx;
+      const buttNum = r4Cfg.startBantalan + idx;
       const ex = existingMap.get(pair.m);
       const m1Ex = existingMap.get(pair.feederM1);
       const m2Ex = existingMap.get(pair.feederM2);
@@ -3280,11 +3324,11 @@ function buildAduanRoundsPlan(
         matchNumber: pair.m,
         round: "Semifinal",
         roundKey: "r4",
-        gelombang,
+        gelombang: r4Cfg.gelombang,
         bantalan: buttNum,
         targetFaceA: "A",
         targetFaceB: "B",
-        slotLabel: `${gelombang}-${buttNum} (Target A vs B)`,
+        slotLabel: `${r4Cfg.gelombang}-${buttNum} (Target A vs B)`,
         seedA: null,
         seedB: null,
         feederA: pair.fA,
@@ -3306,11 +3350,13 @@ function buildAduanRoundsPlan(
       shortTitle: "Semifinal",
       matchesCount: 2,
       buttsCount: 2,
-      startBantalan,
-      endBantalan: startBantalan + 1,
+      gelombang: r4Cfg.gelombang,
+      startBantalan: r4Cfg.startBantalan,
+      endBantalan: r4Cfg.startBantalan + 1,
       matches: r4Matches,
     });
 
+    const finalCfg = getRoundConfig("final", [7, 8]);
     const ex5 = existingMap.get(5);
     const ex6 = existingMap.get(6);
     const loser5 = ex5?.status === "DONE" && ex5?.winnerId ? (ex5.winnerId === ex5.participantAId ? ex5.participantBId : ex5.participantAId) : null;
@@ -3324,11 +3370,11 @@ function buildAduanRoundsPlan(
       matchNumber: 7,
       round: "Perebutan Juara 3",
       roundKey: "j3",
-      gelombang,
-      bantalan: startBantalan,
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan,
       targetFaceA: "A",
       targetFaceB: "B",
-      slotLabel: `${gelombang}-${startBantalan} (Target A vs B)`,
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan} (Target A vs B)`,
       seedA: null,
       seedB: null,
       feederA: "Kalah Semifinal 1 (M5)",
@@ -3349,11 +3395,11 @@ function buildAduanRoundsPlan(
       matchNumber: 8,
       round: "Final Emas (Juara 1 & 2)",
       roundKey: "final",
-      gelombang,
-      bantalan: startBantalan + 1,
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan + 1,
       targetFaceA: "A",
       targetFaceB: "B",
-      slotLabel: `${gelombang}-${startBantalan + 1} (Target A vs B)`,
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan + 1} (Target A vs B)`,
       seedA: null,
       seedB: null,
       feederA: "Pemenang Semifinal 1 (M5)",
@@ -3373,21 +3419,31 @@ function buildAduanRoundsPlan(
       shortTitle: "Final & Juara 3",
       matchesCount: 2,
       buttsCount: 2,
-      startBantalan,
-      endBantalan: startBantalan + 1,
+      gelombang: finalCfg.gelombang,
+      startBantalan: finalCfg.startBantalan,
+      endBantalan: finalCfg.startBantalan + 1,
       matches: [m7, m8],
     });
   }
 
+  const effectiveRoundsConfig: Record<string, { gelombang: number; startBantalan: number }> = {};
+  for (const r of rounds) {
+    effectiveRoundsConfig[r.id] = {
+      gelombang: r.gelombang,
+      startBantalan: r.startBantalan,
+    };
+  }
+
   const activeButts = Math.max(...rounds.map((r) => r.buttsCount), 0);
-  return { rounds, matches: allMatches, activeButts };
+  return { rounds, matches: allMatches, activeButts, roundsConfig: effectiveRoundsConfig };
 }
 
 async function syncCategoryAduanMatches(
   category: any,
   gelombang: number,
   startBantalan: number,
-  quotaAduan: number = 16
+  quotaAduan: number = 16,
+  roundsConfig?: Record<string, { gelombang: number; startBantalan: number }>
 ) {
   const elimRankings = await db.query.rankings.findMany({
     where: and(eq(rankings.categoryId, category.id), eq(rankings.tahap, "ELIMINASI")),
@@ -3445,7 +3501,7 @@ async function syncCategoryAduanMatches(
     orderBy: [asc(aduanMatches.matchNumber)],
   });
 
-  const plan = buildAduanRoundsPlan(quotaAduan, gelombang, startBantalan, sourceParticipants, existingMatches);
+  const plan = buildAduanRoundsPlan(quotaAduan, gelombang, startBantalan, sourceParticipants, existingMatches, roundsConfig);
 
   for (const m of plan.matches) {
     const existing = existingMatches.find((em) => em.matchNumber === m.matchNumber);
@@ -3561,8 +3617,32 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       });
     }
 
-    const gelombang = Number(c.req.query("gelombang") ?? category.gelombangAduan ?? 1);
-    const startBantalan = Number(c.req.query("startBantalan") ?? category.startBantalanAduan ?? 1);
+    const targetRound = c.req.query("targetRound") || "all";
+    const qGelombang = c.req.query("gelombang");
+    const qStartBantalan = c.req.query("startBantalan");
+    const qRoundsConfig = c.req.query("roundsConfig");
+
+    const dbConfig: Record<string, { gelombang: number; startBantalan: number }> =
+      (category.aduanRoundsConfig as any) || {};
+    let effectiveRoundsConfig: Record<string, { gelombang: number; startBantalan: number }> = { ...dbConfig };
+
+    if (qRoundsConfig) {
+      try {
+        const parsed = JSON.parse(qRoundsConfig);
+        effectiveRoundsConfig = { ...effectiveRoundsConfig, ...parsed };
+      } catch {}
+    }
+
+    const defaultGelombang = Number(qGelombang ?? category.gelombangAduan ?? 1);
+    const defaultStartBantalan = Number(qStartBantalan ?? category.startBantalanAduan ?? 1);
+
+    if (targetRound && targetRound !== "all" && (qGelombang !== undefined || qStartBantalan !== undefined)) {
+      effectiveRoundsConfig[targetRound] = {
+        gelombang: qGelombang !== undefined ? Number(qGelombang) : (effectiveRoundsConfig[targetRound]?.gelombang ?? defaultGelombang),
+        startBantalan: qStartBantalan !== undefined ? Number(qStartBantalan) : (effectiveRoundsConfig[targetRound]?.startBantalan ?? defaultStartBantalan),
+      };
+    }
+
     const quotaAduan = [4, 8].includes(Number(category.quotaAduan))
       ? Number(category.quotaAduan)
       : 16;
@@ -3624,11 +3704,23 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       orderBy: [asc(aduanMatches.matchNumber)],
     });
 
-    const plan = buildAduanRoundsPlan(quotaAduan, gelombang, startBantalan, sourceParticipants, existingMatches);
+    const plan = buildAduanRoundsPlan(
+      quotaAduan,
+      defaultGelombang,
+      defaultStartBantalan,
+      sourceParticipants,
+      existingMatches,
+      effectiveRoundsConfig
+    );
 
-    const activeButts = plan.activeButts;
-    const minButt = startBantalan;
-    const maxButt = startBantalan + activeButts - 1;
+    const selectedRound = targetRound !== "all"
+      ? plan.rounds.find((r) => r.id === targetRound) || plan.rounds[0]
+      : plan.rounds[0];
+
+    const currentGelombang = selectedRound?.gelombang ?? defaultGelombang;
+    const currentMinButt = selectedRound?.startBantalan ?? defaultStartBantalan;
+    const currentMaxButt = selectedRound?.endBantalan ?? (defaultStartBantalan + (selectedRound?.buttsCount ?? 8) - 1);
+    const currentButtsCount = selectedRound?.buttsCount ?? plan.activeButts;
 
     // Ambil seluruh kategori lain di event ini untuk denah & collision check
     const otherCategories = await db.query.eventCategories.findMany({
@@ -3662,7 +3754,7 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
     for (const oc of otherCategories) {
       if (isExcludedCategory(oc)) continue;
 
-      if (oc.gelombangAduan === gelombang) {
+      if (oc.gelombangAduan === currentGelombang) {
         const start = oc.startBantalanAduan || 1;
         const count = Math.ceil((oc.quotaAduan || 16) / 2);
         const end = start + count - 1;
@@ -3677,7 +3769,7 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
           buttsCount: count,
           color: "bg-purple-600 text-white border-purple-700",
         });
-      } else if ((oc.gelombangEliminasi || 1) === gelombang) {
+      } else if ((oc.gelombangEliminasi || 1) === currentGelombang) {
         const start = oc.startBantalanEliminasi || 1;
         const count = Math.ceil((oc.kuotaEliminasi || 32) / 2);
         const end = start + count - 1;
@@ -3700,15 +3792,15 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
     // 1. Pengecekan Bentrok Bantalan Fisik
     const buttCollisions: any[] = [];
     for (const wc of waveCategories) {
-      if (minButt <= wc.endBantalan && maxButt >= wc.startBantalan && activeButts > 0) {
-        const overlapStart = Math.max(minButt, wc.startBantalan);
-        const overlapEnd = Math.min(maxButt, wc.endBantalan);
+      if (currentMinButt <= wc.endBantalan && currentMaxButt >= wc.startBantalan && currentButtsCount > 0) {
+        const overlapStart = Math.max(currentMinButt, wc.startBantalan);
+        const overlapEnd = Math.min(currentMaxButt, wc.endBantalan);
         buttCollisions.push({
-          categoryA: category.name,
+          categoryA: `${category.name} (${selectedRound?.title || "Aduan"})`,
           categoryB: wc.name,
-          gelombang,
+          gelombang: currentGelombang,
           overlapRange: `${overlapStart} - ${overlapEnd}`,
-          message: `Bantalan ${overlapStart}-${overlapEnd} di Gelombang ${gelombang} terpakai ganda oleh "${category.name}" dan "${wc.name}".`,
+          message: `Bantalan ${overlapStart}-${overlapEnd} di Gelombang ${currentGelombang} terpakai ganda oleh "${category.name}" dan "${wc.name}".`,
         });
       }
     }
@@ -3718,7 +3810,11 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
     const currentQualifiedParts: any[] = [];
     const seenPartIds = new Set<string>();
 
-    for (const m of plan.matches) {
+    const matchesToCheck = targetRound !== "all" && selectedRound
+      ? selectedRound.matches
+      : plan.matches;
+
+    for (const m of matchesToCheck) {
       if (m.participantA && !seenPartIds.has(m.participantA.id)) {
         seenPartIds.add(m.participantA.id);
         currentQualifiedParts.push(m.participantA);
@@ -3734,7 +3830,7 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
 
       let ocQualifiedPartIds = new Set<string>();
 
-      if (oc.gelombangAduan === gelombang) {
+      if (oc.gelombangAduan === currentGelombang) {
         const ocAduanRankings = await db.query.rankings.findMany({
           where: and(eq(rankings.categoryId, oc.id), eq(rankings.tahap, "ELIMINASI")),
           orderBy: [asc(rankings.rank)],
@@ -3750,7 +3846,7 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
           });
           ocQualifiedPartIds = new Set(ocPCats.map((pc) => pc.participantId));
         }
-      } else if ((oc.gelombangEliminasi || 1) === gelombang) {
+      } else if ((oc.gelombangEliminasi || 1) === currentGelombang) {
         const ocElimRankings = await db.query.rankings.findMany({
           where: and(eq(rankings.categoryId, oc.id), eq(rankings.tahap, "KUALIFIKASI")),
           orderBy: [asc(rankings.rank)],
@@ -3779,9 +3875,9 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
             categoryA: category.name,
             categoryB: oc.name,
             otherCategoryName: oc.name,
-            gelombang,
+            gelombang: currentGelombang,
             reason: `Bentrok dengan kategori ${oc.name}`,
-            message: `Atlet "${p.name}" (${p.kontingen}) bertanding di "${category.name}" dan "${oc.name}" pada Gelombang ${gelombang}. Atlet tidak dapat bertanding di dua bantalan serentak!`,
+            message: `Atlet "${p.name}" (${p.kontingen}) bertanding di "${category.name}" dan "${oc.name}" pada Gelombang ${currentGelombang}. Atlet tidak dapat bertanding di dua bantalan serentak!`,
           });
         }
       }
@@ -3798,16 +3894,19 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
         name: category.name,
         slug: category.slug,
         quotaAduan,
-        gelombangAduan: gelombang,
-        startBantalanAduan: startBantalan,
+        gelombangAduan: defaultGelombang,
+        startBantalanAduan: defaultStartBantalan,
+        aduanRoundsConfig: plan.roundsConfig,
         isAduanLocked: category.isAduanLocked,
       },
+      roundsConfig: plan.roundsConfig,
       quotaAduan,
+      targetRound,
       rounds: plan.rounds,
       matches: plan.matches,
-      minButt,
-      maxButt,
-      activeButts,
+      minButt: currentMinButt,
+      maxButt: currentMaxButt,
+      activeButts: currentButtsCount,
       waveCategories,
       collisions: {
         hasAthleteCollision,
@@ -3826,7 +3925,7 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
 adminRouter.post("/gbt/aduan/draft", async (c) => {
   try {
     const body = await c.req.json();
-    const { categoryId, gelombang = 1, startBantalan = 1 } = body;
+    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig } = body;
 
     if (!categoryId) {
       return c.json({ success: false, message: "Parameter categoryId dibutuhkan" }, 400);
@@ -3846,21 +3945,49 @@ adminRouter.post("/gbt/aduan/draft", async (c) => {
       ? Number(category.quotaAduan)
       : 16;
 
+    let currentConfig: Record<string, { gelombang: number; startBantalan: number }> =
+      (category.aduanRoundsConfig as any) || {};
+
+    if (roundsConfig && typeof roundsConfig === "object") {
+      currentConfig = { ...currentConfig, ...roundsConfig };
+    }
+
+    if (targetRound && targetRound !== "all" && gelombang !== undefined && startBantalan !== undefined) {
+      currentConfig[targetRound] = {
+        gelombang: Number(gelombang),
+        startBantalan: Number(startBantalan),
+      };
+    } else if (gelombang !== undefined && startBantalan !== undefined && (!roundsConfig || Object.keys(roundsConfig).length === 0)) {
+      const roundIds = quotaAduan === 8 ? ["r8", "r4", "final"] : ["r16", "r8", "r4", "final"];
+      for (const rid of roundIds) {
+        if (!currentConfig[rid]) {
+          currentConfig[rid] = { gelombang: Number(gelombang), startBantalan: Number(startBantalan) };
+        }
+      }
+    }
+
+    const defaultG = currentConfig["r16"]?.gelombang ?? currentConfig["r8"]?.gelombang ?? Number(gelombang ?? category.gelombangAduan ?? 1);
+    const defaultSB = currentConfig["r16"]?.startBantalan ?? currentConfig["r8"]?.startBantalan ?? Number(startBantalan ?? category.startBantalanAduan ?? 1);
+
     await db
       .update(eventCategories)
       .set({
-        gelombangAduan: Number(gelombang),
-        startBantalanAduan: Number(startBantalan),
+        gelombangAduan: defaultG,
+        startBantalanAduan: defaultSB,
+        aduanRoundsConfig: currentConfig,
         quotaAduan,
       })
       .where(eq(eventCategories.id, category.id));
 
     // Sinkronkan seluruh bagan matches ke database
-    await syncCategoryAduanMatches(category, Number(gelombang), Number(startBantalan), quotaAduan);
+    await syncCategoryAduanMatches(category, defaultG, defaultSB, quotaAduan, currentConfig);
 
     return c.json({
       success: true,
-      message: `Draft alokasi Aduan 16 Besar untuk "${category.name}" berhasil disimpan! (Status: DRAFT)`,
+      message: targetRound && targetRound !== "all"
+        ? `Draft alokasi Babak ${targetRound.toUpperCase()} untuk "${category.name}" berhasil disimpan! (Status: DRAFT)`
+        : `Draft alokasi Aduan untuk "${category.name}" berhasil disimpan! (Status: DRAFT)`,
+      roundsConfig: currentConfig,
     });
   } catch (error: any) {
     return c.json({ success: false, message: error.message }, 500);
@@ -3871,7 +3998,7 @@ adminRouter.post("/gbt/aduan/draft", async (c) => {
 adminRouter.post("/gbt/aduan/publish", async (c) => {
   try {
     const body = await c.req.json();
-    const { categoryId, gelombang = 1, startBantalan = 1 } = body;
+    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig } = body;
 
     const category = await db.query.eventCategories.findFirst({
       where: isUUID(categoryId)
@@ -3887,11 +4014,29 @@ adminRouter.post("/gbt/aduan/publish", async (c) => {
       ? Number(category.quotaAduan)
       : 16;
 
+    let currentConfig: Record<string, { gelombang: number; startBantalan: number }> =
+      (category.aduanRoundsConfig as any) || {};
+
+    if (roundsConfig && typeof roundsConfig === "object") {
+      currentConfig = { ...currentConfig, ...roundsConfig };
+    }
+
+    if (targetRound && targetRound !== "all" && gelombang !== undefined && startBantalan !== undefined) {
+      currentConfig[targetRound] = {
+        gelombang: Number(gelombang),
+        startBantalan: Number(startBantalan),
+      };
+    }
+
+    const defaultG = currentConfig["r16"]?.gelombang ?? currentConfig["r8"]?.gelombang ?? Number(gelombang ?? category.gelombangAduan ?? 1);
+    const defaultSB = currentConfig["r16"]?.startBantalan ?? currentConfig["r8"]?.startBantalan ?? Number(startBantalan ?? category.startBantalanAduan ?? 1);
+
     await db
       .update(eventCategories)
       .set({
-        gelombangAduan: Number(gelombang),
-        startBantalanAduan: Number(startBantalan),
+        gelombangAduan: defaultG,
+        startBantalanAduan: defaultSB,
+        aduanRoundsConfig: currentConfig,
         quotaAduan,
         isAduanLocked: false, // BUKA GEMBOK
         showAduan: true,
@@ -3899,11 +4044,12 @@ adminRouter.post("/gbt/aduan/publish", async (c) => {
       .where(eq(eventCategories.id, category.id));
 
     // Sinkronkan seluruh bagan matches ke database
-    await syncCategoryAduanMatches(category, Number(gelombang), Number(startBantalan), quotaAduan);
+    await syncCategoryAduanMatches(category, defaultG, defaultSB, quotaAduan, currentConfig);
 
     return c.json({
       success: true,
-      message: `Bagan Aduan 16 Besar kategori "${category.name}" berhasil dibuka dan dirilis resmi!`,
+      message: `Bagan Aduan kategori "${category.name}" berhasil dibuka dan dirilis resmi!`,
+      roundsConfig: currentConfig,
     });
   } catch (error: any) {
     return c.json({ success: false, message: error.message }, 500);
