@@ -35,15 +35,35 @@ absenRouter.post("/decode-qr", async (c) => {
       return c.json({ success: false, message: "Data QR tidak valid" }, 400);
     }
 
-    // Dekripsi AES
-    const bytes = CryptoJS.AES.decrypt(encryptedData, QR_SECRET);
-    const decryptedString = bytes.toString(CryptoJS.enc.Utf8);
+    // Dekripsi AES (dengan fallback ke Plain Text / ID langsung)
+    let payload: any = null;
+    try {
+      const bytes = CryptoJS.AES.decrypt(encryptedData, QR_SECRET);
+      const decryptedString = bytes.toString(CryptoJS.enc.Utf8);
+      if (decryptedString) {
+        payload = JSON.parse(decryptedString);
+      }
+    } catch (e) {}
 
-    if (!decryptedString) {
-      return c.json({ success: false, message: "QR Code tidak valid atau dari event lain." }, 400);
+    if (!payload) {
+      try {
+        const parsed = JSON.parse(encryptedData);
+        if (parsed && (parsed.id || parsed.ID)) {
+          payload = { id: parsed.id || parsed.ID, ...parsed };
+        }
+      } catch (e) {}
     }
 
-    const payload = JSON.parse(decryptedString);
+    if (!payload && typeof encryptedData === "string" && encryptedData.trim().length > 0) {
+      const cleanId = encryptedData.trim();
+      if (cleanId.startsWith("P-") || cleanId.startsWith("ORD-") || cleanId.length >= 3) {
+        payload = { id: cleanId };
+      }
+    }
+
+    if (!payload || !payload.id) {
+      return c.json({ success: false, message: "QR Code tidak valid atau dari event lain." }, 400);
+    }
 
     // Ambil detail data atlet dari database
     const participant = await db.query.participants.findFirst({
