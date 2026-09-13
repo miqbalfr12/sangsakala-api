@@ -42,10 +42,17 @@ export function getCategoryOrderRank(cat: any): number {
 
 export function sortCategoriesCanonical<T = any>(cats: T[]): T[] {
   if (!Array.isArray(cats)) return [];
-  return [...cats].sort((a: any, b: any) => {
+  const cleanCats = cats.filter((c: any) => {
+    const s = (c?.slug || "").toLowerCase();
+    const n = (c?.name || "").toLowerCase();
+    return !s.includes("demo-template") && !n.includes("simulasi scoring") && !s.includes("simulasi");
+  });
+
+  return cleanCats.sort((a: any, b: any) => {
     const rankA = getCategoryOrderRank(a);
     const rankB = getCategoryOrderRank(b);
     if (rankA !== rankB) return rankA - rankB;
     return (a?.name || "").localeCompare(b?.name || "");
   });
 }
+

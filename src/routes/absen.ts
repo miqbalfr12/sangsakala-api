@@ -123,6 +123,7 @@ absenRouter.post("/", async (c) => {
     }
 
     let photoUrl = "";
+    let fullPhotoUrl = "";
     if (fileBase64) {
       const saved = await saveBase64File(
         "absen",
@@ -131,6 +132,7 @@ absenRouter.post("/", async (c) => {
         mimeType || "image/jpeg"
       );
       photoUrl = saved.relativeUrl;
+      fullPhotoUrl = `https://api.sangsakala.com${saved.relativeUrl}`;
     }
 
     // Update kehadiran di database PostgreSQL
@@ -141,6 +143,16 @@ absenRouter.post("/", async (c) => {
         fotoAbsenUrl: photoUrl || undefined,
       })
       .where(eq(participantCategories.participantId, participant.id));
+
+    // Update profil foto atlet/peserta di tabel participants agar tampil di Dashboard Peserta
+    if (fullPhotoUrl) {
+      await db
+        .update(participants)
+        .set({
+          fotoUrl: fullPhotoUrl,
+        })
+        .where(eq(participants.id, participant.id));
+    }
 
     // Cek apakah peserta ini hanya terdaftar dalam kategori simulasi (demo-template)
     const pCats = await db.query.participantCategories.findMany({

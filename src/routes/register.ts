@@ -563,8 +563,9 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Tanggal lahir": p.birthDate || "-",
         "Provinsi": p.provinsi || "-",
         "Kabupaten/Kota": p.kabupatenKota || "-",
-        "Foto": p.fotoUrl || "",
-        "fotoUrl": p.fotoUrl || "",
+        "Foto": p.fotoUrl || (primaryPCat?.fotoAbsenUrl ? `https://api.sangsakala.com${primaryPCat.fotoAbsenUrl}` : ""),
+        "fotoUrl": p.fotoUrl || (primaryPCat?.fotoAbsenUrl ? `https://api.sangsakala.com${primaryPCat.fotoAbsenUrl}` : ""),
+        "fotoAbsenUrl": primaryPCat?.fotoAbsenUrl ? `https://api.sangsakala.com${primaryPCat.fotoAbsenUrl}` : "",
         "Status Tagihan": status,
         "Bukti Pembayaran": bukti,
         "Total Tagihan": totalTagihan.toString(),
@@ -605,8 +606,11 @@ registerRouter.post("/upload-foto-official", async (c) => {
       return c.json({ success: false, message: "ID dan file foto wajib disertakan." }, 400);
     }
 
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetId);
     const participant = await db.query.participants.findFirst({
-      where: or(eq(participants.uniqueId, targetId), eq(participants.id, targetId)),
+      where: isUuid
+        ? or(eq(participants.uniqueId, targetId), eq(participants.id, targetId))
+        : eq(participants.uniqueId, targetId),
     });
 
     if (!participant) {
