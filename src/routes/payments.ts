@@ -46,109 +46,176 @@ paymentsRouter.get("/pending", async (c) => {
       pCatByParticipant.set(pc.participantId, list);
     }
 
+    // 1. Kelompokkan seluruh peserta dan kategori berdasarkan Order ID
+    const orderGroups = new Map<string, typeof allParticipants>();
+    for (const part of allParticipants) {
+      const oid = part.orderId || `INDIVIDU-${part.uniqueId}`;
+      const list = orderGroups.get(oid) || [];
+      list.push(part);
+      orderGroups.set(oid, list);
+    }
+
     const pendingOrdersMap: Record<string, any> = {};
     const lunasOrdersMap: Record<string, any> = {};
     const belumBayarMap: Record<string, any> = {};
 
-    for (const part of allParticipants) {
-      const pCats = pCatByParticipant.get(part.id) || [];
-      const primaryPCat = pCats[0];
-      const status = (primaryPCat?.paymentStatus || "PENDING").toUpperCase();
-      const bukti = primaryPCat?.buktiUrl || "";
-      const oid = part.orderId;
+    for (const [oid, parts] of orderGroups.entries()) {
+      let isFreeBypass = parts.some((p) => p.isFreeBypass);
+      let orderKoord = parts[0]?.koordinatorName || (parts[0]?.registrationType === "Individu" ? parts[0].name : "-");
+      for (const p of parts) {
+        if (p.koordinatorName && (!orderKoord || orderKoord === "-" || orderKoord === "Anonim")) {
+          orderKoord = p.koordinatorName;
+        }
+      }
 
-      const categoryNames = pCats
-        .map((pc) => catMap.get(pc.categoryId)?.name || "Kategori")
-        .join(", ");
-
+      let totalTagihan = 0; // Total dari semua kategori berbayar
+      let totalBelumBayar = 0; // Sisa tagihan dari kategori berbayar yang belum LUNAS
+      let totalLunas = 0;
+      let freePassCount = 0;
+      let totalCategoriesCount = 0;
       let slotsPeserta = 0;
       let slotsOfficial = 0;
-      let partPriceSum = 0;
-      for (const pc of pCats) {
-        const cat = catMap.get(pc.categoryId);
-        const slug = cat?.slug?.toLowerCase() || "";
-        const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
-        if (isOfficial) {
-          slotsOfficial += 1;
-        } else {
-          slotsPeserta += 1;
-        }
-        const price = cat?.price ?? (isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000);
-        partPriceSum += price;
-      }
-
-      const pesertaData = {
-        id: part.uniqueId,
-        nama: part.name,
-        kategori: categoryNames,
-        noKontak: part.whatsapp || "-",
-        kontingen: part.kontingen || "-",
-        sekolah: part.asalSekolah || "-",
-        slotsPeserta,
-        slotsOfficial,
-      };
-
-      const targetMap =
-        status === "LUNAS"
-          ? lunasOrdersMap
-          : bukti || status === "MENUNGGU_VALIDASI"
-          ? pendingOrdersMap
-          : belumBayarMap;
-
-      const orderKoord = part.koordinatorName || (part.registrationType === "Individu" ? part.name : "-");
-
       let orderSeq = 999999;
-      for (const pc of pCats) {
-        if (pc.paymentSeq && pc.paymentSeq < orderSeq) {
-          orderSeq = pc.paymentSeq;
+      const allBuktis: string[] = [];
+      const pesertaList: any[] = [];
+
+      let hasPending = false;
+      let hasMenungguValidasi = false;
+      let hasDitolak = false;
+      let allSettled = true;
+
+      for (const part of parts) {
+        const pCats = pCatByParticipant.get(part.id) || [];
+        const partCatsDetail: any[] = [];
+        let partSlotsPeserta = 0;
+        let partSlotsOfficial = 0;
+
+        for (const pc of pCats) {
+          totalCategoriesCount++;
+          const cat = catMap.get(pc.categoryId);
+          const slug = cat?.slug?.toLowerCase() || "";
+          const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
+          const nominalPrice = isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000;
+          const price = pc.isFreePass ? 0 : (cat?.price ?? nominalPrice);
+
+          if (isOfficial) {
+            slotsOfficial++;
+            partSlotsOfficial++;
+          } else {
+            slotsPeserta++;
+            partSlotsPeserta++;
+          }
+
+          if (pc.isFreePass) {
+            freePassCount++;
+          } else {
+            totalTagihan += price;
+            if (pc.paymentStatus === "LUNAS") {
+              totalLunas += price;
+            } else {
+              totalBelumBayar += price;
+              allSettled = false;
+              if (pc.paymentStatus === "MENUNGGU_VALIDASI" || pc.buktiUrl) {
+                hasMenungguValidasi = true;
+              } else if (pc.paymentStatus === "DITOLAK") {
+                hasDitolak = true;
+              } else {
+                hasPending = true;
+              }
+            }
+          }
+
+          if (pc.buktiUrl) {
+            const splitB = pc.buktiUrl.split(",").map((s) => s.trim()).filter(Boolean);
+            for (const b of splitB) {
+              if (!allBuktis.includes(b)) allBuktis.push(b);
+            }
+          }
+
+          if (pc.paymentSeq && pc.paymentSeq < orderSeq) {
+            orderSeq = pc.paymentSeq;
+          }
+
+          partCatsDetail.push({
+            pCatId: pc.id,
+            categoryId: pc.categoryId,
+            name: cat?.name || "Kategori",
+            slug,
+            price,
+            nominalPrice: cat?.price ?? nominalPrice,
+            isFreePass: Boolean(pc.isFreePass),
+            paymentStatus: pc.paymentStatus,
+            gbtLabel: pc.gbtKualLabel || "-",
+          });
         }
+
+        pesertaList.push({
+          id: part.uniqueId,
+          nama: part.name,
+          kategori: partCatsDetail.map((c) => c.name).join(", "),
+          categories: partCatsDetail,
+          noKontak: part.whatsapp || "-",
+          kontingen: part.kontingen || "-",
+          sekolah: part.asalSekolah || "-",
+          slotsPeserta: partSlotsPeserta,
+          slotsOfficial: partSlotsOfficial,
+        });
       }
 
-      if (!targetMap[oid]) {
-        targetMap[oid] = {
-          orderId: oid,
-          noUrut: orderSeq === 999999 ? null : orderSeq,
-          tipe: part.registrationType || (slotsPeserta > 1 ? "Kolektif" : "Individu"),
-          koordinator: orderKoord,
-          buktiUrl: bukti,
-          total: 0,
-          statusTagihan: status,
-          jumlahPeserta: 0,
-          jumlahSlotsPeserta: 0,
-          jumlahSlotsOfficial: 0,
-          pesertaList: [],
-          whatsapp: part.koordinatorWhatsapp || part.whatsapp || "-",
-          email: part.koordinatorEmail || part.email || "-",
-          klub: part.koordinatorKlub || part.kontingen || "-",
-          isFreeBypass: part.isFreeBypass || false,
-        };
+      if (isFreeBypass) {
+        totalTagihan = 0;
+        totalBelumBayar = 0;
+        allSettled = true;
       }
 
-      if (orderSeq !== 999999 && (!targetMap[oid].noUrut || orderSeq < targetMap[oid].noUrut)) {
-        targetMap[oid].noUrut = orderSeq;
+      const hasPartialFreePass = freePassCount > 0 && freePassCount < totalCategoriesCount;
+      const orderBukti = allBuktis.join(",");
+
+      let statusTagihan = "PENDING";
+      let targetMap = belumBayarMap;
+      let orderTotal = totalBelumBayar > 0 ? totalBelumBayar : totalTagihan;
+
+      if (allSettled || isFreeBypass) {
+        statusTagihan = "LUNAS";
+        targetMap = lunasOrdersMap;
+        orderTotal = totalTagihan;
+      } else if (hasMenungguValidasi || orderBukti) {
+        statusTagihan = "MENUNGGU_VALIDASI";
+        targetMap = pendingOrdersMap;
+        orderTotal = totalBelumBayar;
+      } else if (hasDitolak) {
+        statusTagihan = "DITOLAK";
+        targetMap = belumBayarMap;
+        orderTotal = totalBelumBayar;
+      } else {
+        statusTagihan = "PENDING";
+        targetMap = belumBayarMap;
+        orderTotal = totalBelumBayar;
       }
 
-      if (part.koordinatorName && (!targetMap[oid].koordinator || targetMap[oid].koordinator === "-" || targetMap[oid].koordinator === "Anonim")) {
-        targetMap[oid].koordinator = part.koordinatorName;
-      }
-      if (part.isFreeBypass) {
-        targetMap[oid].isFreeBypass = true;
-      }
-
-      targetMap[oid].jumlahPeserta += 1;
-      targetMap[oid].jumlahSlotsPeserta += slotsPeserta;
-      targetMap[oid].jumlahSlotsOfficial += slotsOfficial;
-      targetMap[oid].pesertaList.push(pesertaData);
-      targetMap[oid].total += partPriceSum;
-    }
-
-    // Tangani bypass gratis: total = 0
-    for (const map of [pendingOrdersMap, lunasOrdersMap, belumBayarMap]) {
-      for (const oid in map) {
-        if (map[oid].isFreeBypass) {
-          map[oid].total = 0;
-        }
-      }
+      targetMap[oid] = {
+        orderId: oid,
+        noUrut: orderSeq === 999999 ? null : orderSeq,
+        tipe: parts[0]?.registrationType || (slotsPeserta > 1 ? "Kolektif" : "Individu"),
+        koordinator: orderKoord,
+        buktiUrl: orderBukti,
+        total: orderTotal,
+        totalTagihan,
+        totalBelumBayar,
+        totalLunas,
+        statusTagihan,
+        jumlahPeserta: parts.length,
+        jumlahSlotsPeserta: slotsPeserta,
+        jumlahSlotsOfficial: slotsOfficial,
+        pesertaList,
+        whatsapp: parts[0]?.koordinatorWhatsapp || parts[0]?.whatsapp || "-",
+        email: parts[0]?.koordinatorEmail || parts[0]?.email || "-",
+        klub: parts[0]?.koordinatorKlub || parts[0]?.kontingen || "-",
+        isFreeBypass,
+        hasPartialFreePass,
+        freePassCount,
+        totalCategoriesCount,
+      };
     }
 
     // Urutkan daftar lunas berdasarkan No Urut (payment sequence)
@@ -512,17 +579,46 @@ paymentsRouter.post("/upload-bukti", async (c) => {
 paymentsRouter.post("/free-bypass", async (c) => {
   try {
     const body = await c.req.json().catch(() => ({}));
-    const { orderId, isFree = true, pin } = body;
+    const { orderId, pCatId, isFree = true, pin } = body;
 
     const authCheck = await verifyPanitiaAccess(c, "validasi", pin);
     if (!authCheck.authorized) {
       return c.json({ success: false, message: "Akses ditolak. PIN tidak valid." }, 401);
     }
 
-    if (!orderId) {
-      return c.json({ success: false, message: "Order ID wajib diisi" }, 400);
+    if (!orderId && !pCatId) {
+      return c.json({ success: false, message: "Order ID atau ID Kategori Peserta (pCatId) wajib diisi" }, 400);
     }
 
+    // Mode 1: Free Pass per Kategori Spesifik
+    if (pCatId) {
+      const pc = await db.query.participantCategories.findFirst({
+        where: eq(participantCategories.id, pCatId),
+      });
+
+      if (!pc) {
+        return c.json({ success: false, message: "Data kategori peserta tidak ditemukan." }, 404);
+      }
+
+      await db
+        .update(participantCategories)
+        .set({
+          isFreePass: !!isFree,
+          paymentStatus: isFree ? "LUNAS" : "PENDING",
+        })
+        .where(eq(participantCategories.id, pCatId));
+
+      return c.json({
+        success: true,
+        message: isFree
+          ? "Kategori berhasil di-set sebagai Free Pass (Rp 0)!"
+          : "Free Pass pada kategori telah dibatalkan.",
+        isFreePass: !!isFree,
+        pCatId,
+      });
+    }
+
+    // Mode 2: Free Pass Seluruh Order (Semua peserta & kategori dalam order)
     const matchedParts = await db.query.participants.findMany({
       where: eq(participants.orderId, orderId),
     });
@@ -538,6 +634,17 @@ paymentsRouter.post("/free-bypass", async (c) => {
         totalPrice: isFree ? 0 : undefined,
       })
       .where(eq(participants.orderId, orderId));
+
+    // Sinkronkan juga ke semua kategori dalam order ini
+    for (const part of matchedParts) {
+      await db
+        .update(participantCategories)
+        .set({
+          isFreePass: !!isFree,
+          paymentStatus: isFree ? "LUNAS" : "PENDING",
+        })
+        .where(eq(participantCategories.participantId, part.id));
+    }
 
     return c.json({
       success: true,

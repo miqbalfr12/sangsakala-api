@@ -140,6 +140,7 @@ export const participantCategories = pgTable("participant_categories", {
   paymentSeq: integer("payment_seq"), // Nomor urut lunas
   paymentVerifiedAt: timestamp("payment_verified_at", { withTimezone: true }),
   buktiUrl: text("bukti_url"),
+  isFreePass: boolean("is_free_pass").notNull().default(false),
   hadir: boolean("hadir").notNull().default(false),
   fotoAbsenUrl: text("foto_absen_url"),
 

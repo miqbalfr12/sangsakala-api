@@ -131,20 +131,47 @@ adminRouter.get("/participants", async (c) => {
     let filtered = allParts.map((p, idx) => {
       const pCats = pCatMap.get(p.id) || [];
       const primary = pCats[0];
-      const catsInfo = pCats.map((pc) => ({
-        pCatId: pc.id,
-        categoryId: pc.categoryId,
-        categoryName: catMap.get(pc.categoryId)?.name || "-",
-        categorySlug: catMap.get(pc.categoryId)?.slug || "-",
-        paymentStatus: pc.paymentStatus,
-        paymentSeq: pc.paymentSeq,
-        hadir: pc.hadir,
-        gbtLabel: pc.gbtKualLabel || "-",
-        gelombang: pc.gelombangKual,
-        bantalan: pc.bantalanKual,
-        target: pc.targetKual,
-        isManual: pc.isGbtKualManual,
-      }));
+      const catsInfo = pCats.map((pc) => {
+        const cat = catMap.get(pc.categoryId);
+        const slug = cat?.slug || "-";
+        const isOfficial = Boolean(cat?.isOfficial) || slug.includes("official") || slug.includes("pendamping");
+        return {
+          pCatId: pc.id,
+          categoryId: pc.categoryId,
+          categoryName: cat?.name || "-",
+          categorySlug: slug,
+          isOfficial,
+          isFreePass: Boolean(pc.isFreePass),
+          paymentStatus: pc.paymentStatus,
+          paymentSeq: pc.paymentSeq,
+          buktiUrl: pc.buktiUrl || null,
+          hadir: pc.hadir,
+          fotoAbsenUrl: pc.fotoAbsenUrl || null,
+          gbtLabel: pc.gbtKualLabel || "-",
+          gelombang: pc.gelombangKual,
+          bantalan: pc.bantalanKual,
+          target: pc.targetKual,
+          isManual: pc.isGbtKualManual,
+        };
+      });
+
+      const isOfficial =
+        catsInfo.some((c) => c.isOfficial) ||
+        (p.registrationType || "").toLowerCase().includes("official");
+      const primaryBukti = pCats.find((pc) => pc.buktiUrl)?.buktiUrl || primary?.buktiUrl || null;
+      const primaryFotoAbsen = pCats.find((pc) => pc.fotoAbsenUrl)?.fotoAbsenUrl || primary?.fotoAbsenUrl || null;
+
+      // Evaluasi status pembayaran atlet: jika seluruh kategori lunas atau free pass => LUNAS
+      const allLunasOrFree = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
+      const hasMenunggu = pCats.some((pc) => !pc.isFreePass && pc.paymentStatus === "MENUNGGU_VALIDASI");
+      let computedStatus = primary?.paymentStatus || "PENDING";
+      if (allLunasOrFree || p.isFreeBypass) {
+        computedStatus = "LUNAS";
+      } else if (hasMenunggu) {
+        computedStatus = "MENUNGGU_VALIDASI";
+      } else {
+        computedStatus = "PENDING";
+      }
 
       return {
         id: p.id,
@@ -171,7 +198,12 @@ adminRouter.get("/participants", async (c) => {
         koordinatorKabupatenKota: p.koordinatorKabupatenKota || "-",
         registrationType: p.registrationType || "Individu",
         totalPrice: p.totalPrice || 0,
-        primaryStatus: primary?.paymentStatus || "PENDING",
+        fotoUrl: p.fotoUrl || null,
+        buktiUrl: primaryBukti,
+        fotoAbsenUrl: primaryFotoAbsen,
+        isOfficial,
+        isFreeBypass: p.isFreeBypass || false,
+        primaryStatus: computedStatus,
         primaryHadir: primary?.hadir || false,
         primaryGbt: primary?.gbtKualLabel || "-",
         categories: catsInfo,
@@ -371,18 +403,44 @@ adminRouter.post("/participants", async (c) => {
       })
       .returning();
 
+    if (!newParticipant) {
+      return c.json({ success: false, message: "Gagal membuat data peserta." }, 500);
+    }
+
     // Daftarkan kategori
+    const rawCategories: any[] = body.categories || [];
     const catList: string[] = Array.isArray(categoryIds) ? categoryIds : (categoryIds ? [categoryIds] : []);
-    for (const catId of catList) {
-      if (!catId) continue;
+    const freePassIds: string[] = Array.isArray(body.freePassCategoryIds) ? body.freePassCategoryIds : [];
+
+    const normalizedCats: { categoryId: string; isFreePass: boolean }[] = [];
+    if (rawCategories.length > 0) {
+      for (const item of rawCategories) {
+        if (typeof item === "string") {
+          normalizedCats.push({ categoryId: item, isFreePass: freePassIds.includes(item) });
+        } else if (item && item.categoryId) {
+          normalizedCats.push({
+            categoryId: item.categoryId,
+            isFreePass: Boolean(item.isFreePass) || freePassIds.includes(item.categoryId),
+          });
+        }
+      }
+    } else {
+      for (const catId of catList) {
+        if (!catId) continue;
+        normalizedCats.push({ categoryId: catId, isFreePass: freePassIds.includes(catId) });
+      }
+    }
+
+    for (const item of normalizedCats) {
       const catObj = await db.query.eventCategories.findFirst({
-        where: or(eq(eventCategories.id, catId), eq(eventCategories.slug, catId)),
+        where: or(eq(eventCategories.id, item.categoryId), eq(eventCategories.slug, item.categoryId)),
       });
       if (catObj) {
         await db.insert(participantCategories).values({
           participantId: newParticipant.id,
           categoryId: catObj.id,
-          paymentStatus: paymentStatus || "LUNAS",
+          isFreePass: item.isFreePass,
+          paymentStatus: item.isFreePass ? "LUNAS" : (paymentStatus || "LUNAS"),
           hadir: false,
         });
       }
@@ -559,7 +617,7 @@ adminRouter.post("/participants/:id/categories", async (c) => {
   try {
     const id = c.req.param("id");
     const body = await c.req.json().catch(() => ({}));
-    const { categoryId, paymentStatus = "LUNAS" } = body;
+    const { categoryId, paymentStatus = "LUNAS", isFreePass = false } = body;
 
     if (!categoryId) {
       return c.json({ success: false, message: "Category ID wajib diisi" }, 400);
@@ -589,24 +647,149 @@ adminRouter.post("/participants/:id/categories", async (c) => {
       return c.json({ success: false, message: `Peserta sudah terdaftar di kategori ${category.name}` }, 400);
     }
 
+    const finalStatus = isFreePass ? "LUNAS" : paymentStatus;
+
     await db.insert(participantCategories).values({
       participantId: id,
       categoryId: categoryId,
-      paymentStatus: paymentStatus,
+      isFreePass: Boolean(isFreePass),
+      paymentStatus: finalStatus,
       gbtKualLabel: "-",
     });
 
     // Jika bukan official dan status LUNAS, susun ulang G-BT
-    if (!category.isOfficial && paymentStatus === "LUNAS") {
+    if (!category.isOfficial && finalStatus === "LUNAS") {
       await autoPackCategoryGBT(categoryId);
     }
 
     return c.json({
       success: true,
-      message: `Berhasil menambahkan peserta ke kategori ${category.name}`,
+      message: `Berhasil menambahkan peserta ke kategori ${category.name}${isFreePass ? " (Free Pass)" : ""}`,
     });
   } catch (error: any) {
     console.error("❌ [Add Participant Category Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 3B2. PATCH /admin/participant-categories/:pCatId/free-pass
+// Toggle Free Pass per Kategori Peserta
+// ==========================================
+adminRouter.patch("/participant-categories/:pCatId/free-pass", async (c) => {
+  try {
+    const pCatId = c.req.param("pCatId");
+    const body = await c.req.json().catch(() => ({}));
+    const { isFree = true } = body;
+
+    const pc = await db.query.participantCategories.findFirst({
+      where: eq(participantCategories.id, pCatId),
+    });
+    if (!pc) {
+      return c.json({ success: false, message: "Data kategori peserta tidak ditemukan" }, 404);
+    }
+
+    await db
+      .update(participantCategories)
+      .set({
+        isFreePass: Boolean(isFree),
+        paymentStatus: isFree ? "LUNAS" : "PENDING",
+      })
+      .where(eq(participantCategories.id, pCatId));
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "toggle_category_free_pass",
+      userName: "Admin",
+      detail: {
+        pCatId,
+        participantId: pc.participantId,
+        categoryId: pc.categoryId,
+        isFreePass: Boolean(isFree),
+      },
+    });
+
+    return c.json({
+      success: true,
+      message: isFree
+        ? "Berhasil mengaktifkan Free Pass pada kategori!"
+        : "Free Pass kategori telah dibatalkan.",
+      isFreePass: Boolean(isFree),
+    });
+  } catch (error: any) {
+    console.error("❌ [Toggle Free Pass Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 3B3. POST /admin/participants/:id/payment-proof
+// Unggah atau Ganti Bukti Pembayaran dari Admin
+// ==========================================
+adminRouter.post("/participants/:id/payment-proof", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const { fileBase64, mimeType = "image/jpeg", fileName } = body;
+
+    if (!fileBase64) {
+      return c.json({ success: false, message: "File bukti pembayaran wajib diisi" }, 400);
+    }
+
+    const participant = await db.query.participants.findFirst({
+      where: eq(participants.id, id),
+    });
+    if (!participant) {
+      return c.json({ success: false, message: "Peserta tidak ditemukan" }, 404);
+    }
+
+    const { saveBase64File } = await import("../lib/storage");
+    const saved = await saveBase64File(
+      "bukti",
+      fileName || `Bukti_Admin_${participant.orderId}_${Date.now()}.jpg`,
+      fileBase64,
+      mimeType
+    );
+    const fullUrl = `https://api.sangsakala.com${saved.relativeUrl}`;
+
+    // Update buktiUrl untuk semua participantCategories dalam order ini
+    const orderParts = await db.query.participants.findMany({
+      where: eq(participants.orderId, participant.orderId),
+    });
+
+    for (const part of orderParts) {
+      const pCats = await db.query.participantCategories.findMany({
+        where: eq(participantCategories.participantId, part.id),
+      });
+      for (const pc of pCats) {
+        await db
+          .update(participantCategories)
+          .set({
+            buktiUrl: fullUrl,
+            paymentStatus: pc.paymentStatus === "LUNAS" ? "LUNAS" : "MENUNGGU_VALIDASI",
+          })
+          .where(eq(participantCategories.id, pc.id));
+      }
+    }
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "upload_admin_payment_proof",
+      userName: "Admin",
+      detail: {
+        participantId: id,
+        orderId: participant.orderId,
+        buktiUrl: fullUrl,
+      },
+    });
+
+    return c.json({
+      success: true,
+      message: "Bukti pembayaran berhasil diunggah & disimpan!",
+      buktiUrl: fullUrl,
+    });
+  } catch (error: any) {
+    console.error("❌ [Admin Upload Bukti Error]:", error);
     return c.json({ success: false, message: error.message }, 500);
   }
 });

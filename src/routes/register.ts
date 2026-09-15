@@ -377,58 +377,58 @@ registerRouter.post("/dashboard-data", async (c) => {
           const cat = catMap.get(pc.categoryId);
           const slug = cat?.slug?.toLowerCase() || "";
           const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
-          const price = cat?.price ?? (isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000);
+          const nominalPrice = isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000;
+          const price = pc.isFreePass ? 0 : (cat?.price ?? nominalPrice);
           partPrice += price;
+          if (pc.isFreePass || pc.paymentStatus === "LUNAS") {
+            totalLunas += price;
+          } else {
+            totalBelumBayar += price;
+          }
         }
-        if (partPrice === 0 && p.totalPrice) {
+        if (partPrice === 0 && p.totalPrice && !allOrderParts.some((part) => (pCatByPart.get(part.id) || []).some((pc) => pc.isFreePass))) {
           partPrice = p.totalPrice;
         }
       }
       partPriceMap.set(p.id, partPrice);
       totalTagihan += partPrice;
-
-      const pStatus = (pCats[0]?.paymentStatus || "PENDING").toUpperCase();
-      if (pStatus === "LUNAS" || isFreeBypass) {
-        totalLunas += partPrice;
-      } else {
-        totalBelumBayar += partPrice;
-      }
     }
 
-    if (totalTagihan === 0 && allOrderParts[0]?.totalPrice) {
+    if (totalTagihan === 0 && allOrderParts[0]?.totalPrice && !isFreeBypass) {
       totalTagihan = allOrderParts[0].totalPrice;
       if (totalBelumBayar === 0 && totalLunas === 0) {
         totalBelumBayar = totalTagihan;
       }
     }
 
-    // Evaluasi status keseluruhan order (jika salah satu pending, order belum lunas)
-    const hasDitolak = allOrderParts.some((p) => {
-      const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
-      return st === "DITOLAK";
-    });
-    const hasPending = allOrderParts.some((p) => {
-      const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
-      return st === "PENDING";
-    });
-    const hasMenunggu = allOrderParts.some((p) => {
-      const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
-      return st === "MENUNGGU_VALIDASI";
-    });
-    const allLunas = allOrderParts.every((p) => {
-      const st = (pCatByPart.get(p.id)?.[0]?.paymentStatus || "PENDING").toUpperCase();
-      return st === "LUNAS";
-    });
+    // Evaluasi status keseluruhan order berdasarkan status masing-masing kategori
+    let hasDitolak = false;
+    let hasPending = false;
+    let hasMenunggu = false;
+    let allLunas = true;
+
+    for (const p of allOrderParts) {
+      const pCats = pCatByPart.get(p.id) || [];
+      for (const pc of pCats) {
+        if (pc.isFreePass) continue; // Free Pass sudah lunas
+        const st = (pc.paymentStatus || "PENDING").toUpperCase();
+        if (st === "LUNAS") continue;
+        allLunas = false;
+        if (st === "DITOLAK") hasDitolak = true;
+        else if (st === "MENUNGGU_VALIDASI" || pc.buktiUrl) hasMenunggu = true;
+        else hasPending = true;
+      }
+    }
 
     let orderStatus = "PENDING";
     if (isFreeBypass || allLunas) {
       orderStatus = "LUNAS";
+    } else if (hasMenunggu) {
+      orderStatus = "MENUNGGU_VALIDASI";
     } else if (hasDitolak) {
       orderStatus = "DITOLAK";
     } else if (hasPending) {
       orderStatus = "PENDING";
-    } else if (hasMenunggu) {
-      orderStatus = "MENUNGGU_VALIDASI";
     }
 
     let orderBukti = "";
@@ -582,6 +582,7 @@ registerRouter.post("/dashboard-data", async (c) => {
           bantalanElim: pc.bantalanElim,
           targetElim: pc.targetElim,
           paymentStatus: pc.paymentStatus,
+          isFreePass: Boolean(pc.isFreePass),
           hadir: pc.hadir,
 
           // Format Pertandingan Resmi Kategori dari Database VPS
