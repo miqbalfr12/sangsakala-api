@@ -368,10 +368,14 @@ registerRouter.post("/dashboard-data", async (c) => {
     let totalLunas = 0;
     let totalBelumBayar = 0;
     const partPriceMap = new Map<string, number>();
+    const partPaidMap = new Map<string, number>();
+    const partUnpaidMap = new Map<string, number>();
 
     for (const p of allOrderParts) {
       const pCats = pCatByPart.get(p.id) || [];
       let partPrice = 0;
+      let partPaid = 0;
+      let partUnpaid = 0;
       if (!isFreeBypass) {
         for (const pc of pCats) {
           const cat = catMap.get(pc.categoryId);
@@ -382,15 +386,20 @@ registerRouter.post("/dashboard-data", async (c) => {
           partPrice += price;
           if (pc.isFreePass || pc.paymentStatus === "LUNAS") {
             totalLunas += price;
+            partPaid += price;
           } else {
             totalBelumBayar += price;
+            partUnpaid += price;
           }
         }
         if (partPrice === 0 && p.totalPrice && !allOrderParts.some((part) => (pCatByPart.get(part.id) || []).some((pc) => pc.isFreePass))) {
           partPrice = p.totalPrice;
+          partUnpaid = p.totalPrice;
         }
       }
       partPriceMap.set(p.id, partPrice);
+      partPaidMap.set(p.id, partPaid);
+      partUnpaidMap.set(p.id, partUnpaid);
       totalTagihan += partPrice;
     }
 
@@ -461,13 +470,42 @@ registerRouter.post("/dashboard-data", async (c) => {
 
     if (queriedPart) {
       const qPCats = pCatByPart.get(queriedPart.id) || [];
-      const qStatus = (qPCats[0]?.paymentStatus || "PENDING").toUpperCase();
-      const qBukti = qPCats[0]?.buktiUrl || "";
-      const qPrice = partPriceMap.get(queriedPart.id) || 0;
+      let qHasUnpaid = false;
+      let qHasPending = false;
+      let qHasMenunggu = false;
+      let qHasDitolak = false;
+      let qAllLunas = true;
 
-      primaryStatus = isFreeBypass ? "LUNAS" : qStatus;
+      for (const pc of qPCats) {
+        if (pc.isFreePass) continue;
+        const st = (pc.paymentStatus || "PENDING").toUpperCase();
+        if (st === "LUNAS") continue;
+        qAllLunas = false;
+        qHasUnpaid = true;
+        if (st === "DITOLAK") qHasDitolak = true;
+        else if (st === "MENUNGGU_VALIDASI" || pc.buktiUrl) qHasMenunggu = true;
+        else qHasPending = true;
+      }
+
+      let evaluatedQStatus = "PENDING";
+      if (isFreeBypass || qAllLunas) {
+        evaluatedQStatus = "LUNAS";
+      } else if (qHasMenunggu) {
+        evaluatedQStatus = "MENUNGGU_VALIDASI";
+      } else if (qHasDitolak) {
+        evaluatedQStatus = "DITOLAK";
+      } else if (qHasPending) {
+        evaluatedQStatus = "PENDING";
+      }
+
+      const qUnpaidPrice = partUnpaidMap.get(queriedPart.id) || 0;
+      const qTotalPrice = partPriceMap.get(queriedPart.id) || 0;
+      const unpaidPCat = qPCats.find((pc) => pc.paymentStatus !== "LUNAS" && pc.buktiUrl);
+      const qBukti = unpaidPCat?.buktiUrl || qPCats[0]?.buktiUrl || "";
+
+      primaryStatus = isFreeBypass ? "LUNAS" : evaluatedQStatus;
       primaryBukti = qBukti;
-      primaryTotal = isFreeBypass ? 0 : qPrice;
+      primaryTotal = isFreeBypass ? 0 : (qHasUnpaid ? qUnpaidPrice : qTotalPrice);
     }
 
     const orderKoordinator =
@@ -648,6 +686,8 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Status Tagihan": isFreeBypass ? "LUNAS" : status,
         "Bukti Pembayaran": bukti,
         "Total Tagihan": isFreeBypass ? "0" : partPrice.toString(),
+        "Total Belum Bayar": isFreeBypass ? "0" : (partUnpaidMap.get(p.id) || 0).toString(),
+        "Total Lunas": isFreeBypass ? partPrice.toString() : (partPaidMap.get(p.id) || 0).toString(),
         "Kehadiran": primaryPCat?.hadir ? "Hadir" : "Belum",
         "Koordinator": p.koordinatorName || orderKoordinator,
         "isFreeBypass": isFreeBypass,

@@ -499,6 +499,7 @@ adminRouter.patch("/participants/:id", async (c) => {
       koordinatorProvinsi,
       koordinatorKabupatenKota,
       updateAllInOrder = false,
+      updateAllCategoriesStatus = false,
     } = body;
 
     const existing = await db.query.participants.findFirst({
@@ -577,17 +578,20 @@ adminRouter.patch("/participants/:id", async (c) => {
         .where(eq(participants.orderId, finalOrderId));
     }
 
-    // Jika admin mengubah status pembayaran atau kehadiran secara global untuk peserta ini
-    if (status !== undefined || hadir !== undefined) {
-      const updateData: any = {};
-      if (status !== undefined) updateData.paymentStatus = status;
-      if (hadir !== undefined) {
-        updateData.hadir = hadir;
-        if (hadir) updateData.waktuHadir = new Date();
-      }
+    // Update participantCategories paymentStatus HANYA jika updateAllCategoriesStatus === true
+    if (status !== undefined && updateAllCategoriesStatus === true) {
       await db
         .update(participantCategories)
-        .set(updateData)
+        .set({ paymentStatus: status })
+        .where(eq(participantCategories.participantId, id));
+    }
+
+    if (hadir !== undefined) {
+      const hadirData: any = { hadir };
+      if (hadir) hadirData.waktuHadir = new Date();
+      await db
+        .update(participantCategories)
+        .set(hadirData)
         .where(eq(participantCategories.participantId, id));
     }
 
@@ -649,13 +653,16 @@ adminRouter.post("/participants/:id/categories", async (c) => {
 
     const finalStatus = isFreePass ? "LUNAS" : paymentStatus;
 
-    await db.insert(participantCategories).values({
-      participantId: id,
-      categoryId: categoryId,
-      isFreePass: Boolean(isFreePass),
-      paymentStatus: finalStatus,
-      gbtKualLabel: "-",
-    });
+    const [inserted] = await db
+      .insert(participantCategories)
+      .values({
+        participantId: id,
+        categoryId: categoryId,
+        isFreePass: Boolean(isFreePass),
+        paymentStatus: finalStatus,
+        gbtKualLabel: "-",
+      })
+      .returning();
 
     // Jika bukan official dan status LUNAS, susun ulang G-BT
     if (!category.isOfficial && finalStatus === "LUNAS") {
@@ -665,9 +672,71 @@ adminRouter.post("/participants/:id/categories", async (c) => {
     return c.json({
       success: true,
       message: `Berhasil menambahkan peserta ke kategori ${category.name}${isFreePass ? " (Free Pass)" : ""}`,
+      pCatId: inserted.id,
+      participantCategory: inserted,
     });
   } catch (error: any) {
     console.error("❌ [Add Participant Category Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 3B1. PATCH /admin/participant-categories/:pCatId/status
+// Update Status Pembayaran per Kategori Peserta Secara Mandiri
+// ==========================================
+adminRouter.patch("/participant-categories/:pCatId/status", async (c) => {
+  try {
+    const pCatId = c.req.param("pCatId");
+    const body = await c.req.json().catch(() => ({}));
+    const { paymentStatus } = body;
+
+    if (!pCatId || !isUUID(pCatId)) {
+      return c.json({ success: false, message: "ID kategori peserta tidak valid" }, 400);
+    }
+
+    if (!paymentStatus) {
+      return c.json({ success: false, message: "Status pembayaran wajib diisi" }, 400);
+    }
+
+    const pc = await db.query.participantCategories.findFirst({
+      where: eq(participantCategories.id, pCatId),
+    });
+    if (!pc) {
+      return c.json({ success: false, message: "Data kategori peserta tidak ditemukan" }, 404);
+    }
+
+    const isLunas = paymentStatus.toUpperCase() === "LUNAS";
+
+    await db
+      .update(participantCategories)
+      .set({
+        paymentStatus: paymentStatus.toUpperCase(),
+        // Jika status diubah keluar dari LUNAS, batalkan free pass jika ada
+        isFreePass: isLunas ? pc.isFreePass : false,
+      })
+      .where(eq(participantCategories.id, pCatId));
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "update_category_status",
+      userName: "Admin",
+      detail: {
+        pCatId,
+        participantId: pc.participantId,
+        categoryId: pc.categoryId,
+        before: pc.paymentStatus,
+        after: paymentStatus.toUpperCase(),
+      },
+    });
+
+    return c.json({
+      success: true,
+      message: `Status kategori berhasil diubah menjadi ${paymentStatus.toUpperCase()}`,
+      paymentStatus: paymentStatus.toUpperCase(),
+    });
+  } catch (error: any) {
+    console.error("❌ [Update Category Status Error]:", error);
     return c.json({ success: false, message: error.message }, 500);
   }
 });
@@ -681,6 +750,10 @@ adminRouter.patch("/participant-categories/:pCatId/free-pass", async (c) => {
     const pCatId = c.req.param("pCatId");
     const body = await c.req.json().catch(() => ({}));
     const isFree = body.isFreePass !== undefined ? Boolean(body.isFreePass) : (body.isFree !== undefined ? Boolean(body.isFree) : true);
+
+    if (!pCatId || !isUUID(pCatId)) {
+      return c.json({ success: false, message: "ID kategori peserta tidak valid" }, 400);
+    }
 
     const pc = await db.query.participantCategories.findFirst({
       where: eq(participantCategories.id, pCatId),
@@ -3937,27 +4010,13 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
     for (const oc of otherCategories) {
       if (isExcludedCategory(oc)) continue;
 
-      if (oc.gelombangAduan === currentGelombang) {
-        const start = oc.startBantalanAduan || 1;
-        const count = Math.ceil((oc.quotaAduan || 16) / 2);
-        const end = start + count - 1;
-        waveCategories.push({
-          id: oc.id,
-          name: `${oc.name} (Aduan)`,
-          categoryName: oc.name,
-          stage: "ADUAN",
-          slug: oc.slug,
-          startBantalan: start,
-          endBantalan: end,
-          buttsCount: count,
-          color: "bg-purple-600 text-white border-purple-700",
-        });
-      } else if ((oc.gelombangEliminasi || 1) === currentGelombang) {
+      // 1. Cek babak Eliminasi
+      if ((oc.gelombangEliminasi || 1) === currentGelombang) {
         const start = oc.startBantalanEliminasi || 1;
         const count = Math.ceil((oc.kuotaEliminasi || 32) / 2);
         const end = start + count - 1;
         waveCategories.push({
-          id: oc.id,
+          id: `${oc.id}-elim`,
           name: `${oc.name} (Eliminasi)`,
           categoryName: oc.name,
           stage: "ELIMINASI",
@@ -3969,6 +4028,39 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
             ? "bg-pink-600 text-white border-pink-700"
             : "bg-sky-600 text-white border-sky-700",
         });
+      }
+
+      // 2. Cek setiap babak Aduan (r16, r8, r4, final)
+      const ocRoundsConfig = (oc.aduanRoundsConfig as Record<string, { gelombang: number; startBantalan: number }>) || {};
+      const ocQuota = [4, 8].includes(Number(oc.quotaAduan)) ? Number(oc.quotaAduan) : 16;
+      const ocAvailableRounds = ocQuota === 4
+        ? [{ id: "r4", title: "Semifinal", count: 2 }, { id: "final", title: "Final & Juara 3", count: 2 }]
+        : ocQuota === 8
+        ? [{ id: "r8", title: "8 Besar", count: 4 }, { id: "r4", title: "Semifinal", count: 2 }, { id: "final", title: "Final & Juara 3", count: 2 }]
+        : [
+            { id: "r16", title: "16 Besar", count: 8 },
+            { id: "r8", title: "8 Besar", count: 4 },
+            { id: "r4", title: "Semifinal", count: 2 },
+            { id: "final", title: "Final & Juara 3", count: 2 },
+          ];
+
+      for (const r of ocAvailableRounds) {
+        const rGelombang = ocRoundsConfig[r.id]?.gelombang ?? (oc.gelombangAduan || 1);
+        const rStartBantalan = ocRoundsConfig[r.id]?.startBantalan ?? (oc.startBantalanAduan || 1);
+
+        if (rGelombang === currentGelombang) {
+          waveCategories.push({
+            id: `${oc.id}-${r.id}`,
+            name: `${oc.name} (${r.title})`,
+            categoryName: oc.name,
+            stage: "ADUAN",
+            slug: oc.slug,
+            startBantalan: rStartBantalan,
+            endBantalan: rStartBantalan + r.count - 1,
+            buttsCount: r.count,
+            color: "bg-purple-600 text-white border-purple-700",
+          });
+        }
       }
     }
 
@@ -4012,8 +4104,25 @@ adminRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       if (isExcludedCategory(oc)) continue;
 
       let ocQualifiedPartIds = new Set<string>();
+      const ocRoundsConfig = (oc.aduanRoundsConfig as Record<string, { gelombang: number; startBantalan: number }>) || {};
+      const ocQuota = [4, 8].includes(Number(oc.quotaAduan)) ? Number(oc.quotaAduan) : 16;
+      const ocAvailableRounds = ocQuota === 4
+        ? [{ id: "r4", title: "Semifinal", count: 2 }, { id: "final", title: "Final", count: 2 }]
+        : ocQuota === 8
+        ? [{ id: "r8", title: "8 Besar", count: 4 }, { id: "r4", title: "Semifinal", count: 2 }, { id: "final", title: "Final", count: 2 }]
+        : [
+            { id: "r16", title: "16 Besar", count: 8 },
+            { id: "r8", title: "8 Besar", count: 4 },
+            { id: "r4", title: "Semifinal", count: 2 },
+            { id: "final", title: "Final", count: 2 },
+          ];
 
-      if (oc.gelombangAduan === currentGelombang) {
+      const ocHasAduanInWave = ocAvailableRounds.some((r) => {
+        const rG = ocRoundsConfig[r.id]?.gelombang ?? (oc.gelombangAduan || 1);
+        return rG === currentGelombang;
+      });
+
+      if (ocHasAduanInWave) {
         const ocAduanRankings = await db.query.rankings.findMany({
           where: and(eq(rankings.categoryId, oc.id), eq(rankings.tahap, "ELIMINASI")),
           orderBy: [asc(rankings.rank)],
