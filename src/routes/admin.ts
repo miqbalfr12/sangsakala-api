@@ -680,7 +680,7 @@ adminRouter.patch("/participant-categories/:pCatId/free-pass", async (c) => {
   try {
     const pCatId = c.req.param("pCatId");
     const body = await c.req.json().catch(() => ({}));
-    const { isFree = true } = body;
+    const isFree = body.isFreePass !== undefined ? Boolean(body.isFreePass) : (body.isFree !== undefined ? Boolean(body.isFree) : true);
 
     const pc = await db.query.participantCategories.findFirst({
       where: eq(participantCategories.id, pCatId),
@@ -692,8 +692,8 @@ adminRouter.patch("/participant-categories/:pCatId/free-pass", async (c) => {
     await db
       .update(participantCategories)
       .set({
-        isFreePass: Boolean(isFree),
-        paymentStatus: isFree ? "LUNAS" : "PENDING",
+        isFreePass: isFree,
+        paymentStatus: isFree ? "LUNAS" : (body.paymentStatus || pc.paymentStatus || "PENDING"),
       })
       .where(eq(participantCategories.id, pCatId));
 
