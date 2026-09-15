@@ -14,7 +14,7 @@ import {
   scoreRecords,
   aduanMatches,
 } from "../db/schema";
-import { autoPackCategoryGBT } from "../lib/gbt";
+import { autoPackCategoryGBT, getNextPaymentSeq } from "../lib/gbt";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyPanitiaAccess } from "../lib/auth-helper";
 import { eq, and, desc, asc, sql, ilike, or } from "drizzle-orm";
@@ -431,19 +431,40 @@ adminRouter.post("/participants", async (c) => {
       }
     }
 
+    const categoriesToPack = new Set<string>();
+
     for (const item of normalizedCats) {
       const catObj = await db.query.eventCategories.findFirst({
         where: or(eq(eventCategories.id, item.categoryId), eq(eventCategories.slug, item.categoryId)),
       });
       if (catObj) {
+        const isLunas = item.isFreePass || (paymentStatus || "LUNAS") === "LUNAS";
+        let assignedSeq: number | null = null;
+        let verifiedAt: Date | null = null;
+        if (isLunas) {
+          assignedSeq = await getNextPaymentSeq();
+          verifiedAt = new Date();
+        }
+
         await db.insert(participantCategories).values({
           participantId: newParticipant.id,
           categoryId: catObj.id,
           isFreePass: item.isFreePass,
           paymentStatus: item.isFreePass ? "LUNAS" : (paymentStatus || "LUNAS"),
+          paymentSeq: assignedSeq,
+          paymentVerifiedAt: verifiedAt,
           hadir: false,
         });
+
+        if (isLunas && !catObj.isOfficial) {
+          categoriesToPack.add(catObj.id);
+        }
       }
+    }
+
+    // Auto-pack G-BT untuk semua kategori yang didaftarkan berstatus LUNAS
+    for (const catId of Array.from(categoriesToPack)) {
+      await autoPackCategoryGBT(catId);
     }
 
     // Audit Trail
@@ -652,6 +673,13 @@ adminRouter.post("/participants/:id/categories", async (c) => {
     }
 
     const finalStatus = isFreePass ? "LUNAS" : paymentStatus;
+    const isLunas = finalStatus === "LUNAS";
+    let assignedSeq: number | null = null;
+    let verifiedAt: Date | null = null;
+    if (isLunas) {
+      assignedSeq = await getNextPaymentSeq();
+      verifiedAt = new Date();
+    }
 
     const [inserted] = await db
       .insert(participantCategories)
@@ -660,12 +688,14 @@ adminRouter.post("/participants/:id/categories", async (c) => {
         categoryId: categoryId,
         isFreePass: Boolean(isFreePass),
         paymentStatus: finalStatus,
+        paymentSeq: assignedSeq,
+        paymentVerifiedAt: verifiedAt,
         gbtKualLabel: "-",
       })
       .returning();
 
     // Jika bukan official dan status LUNAS, susun ulang G-BT
-    if (!category.isOfficial && finalStatus === "LUNAS") {
+    if (!category.isOfficial && isLunas) {
       await autoPackCategoryGBT(categoryId);
     }
 
@@ -707,15 +737,27 @@ adminRouter.patch("/participant-categories/:pCatId/status", async (c) => {
     }
 
     const isLunas = paymentStatus.toUpperCase() === "LUNAS";
+    let assignedSeq = pc.paymentSeq;
+    let verifiedAt = pc.paymentVerifiedAt;
+    if (isLunas && !assignedSeq) {
+      assignedSeq = await getNextPaymentSeq();
+      verifiedAt = new Date();
+    }
 
     await db
       .update(participantCategories)
       .set({
         paymentStatus: paymentStatus.toUpperCase(),
+        paymentSeq: isLunas ? assignedSeq : null,
+        paymentVerifiedAt: isLunas ? verifiedAt : null,
         // Jika status diubah keluar dari LUNAS, batalkan free pass jika ada
         isFreePass: isLunas ? pc.isFreePass : false,
       })
       .where(eq(participantCategories.id, pCatId));
+
+    if (isLunas) {
+      await autoPackCategoryGBT(pc.categoryId);
+    }
 
     // Audit Trail
     await db.insert(activityLogs).values({
@@ -762,13 +804,26 @@ adminRouter.patch("/participant-categories/:pCatId/free-pass", async (c) => {
       return c.json({ success: false, message: "Data kategori peserta tidak ditemukan" }, 404);
     }
 
+    let assignedSeq = pc.paymentSeq;
+    let verifiedAt = pc.paymentVerifiedAt;
+    if (isFree && !assignedSeq) {
+      assignedSeq = await getNextPaymentSeq();
+      verifiedAt = new Date();
+    }
+
     await db
       .update(participantCategories)
       .set({
         isFreePass: isFree,
         paymentStatus: isFree ? "LUNAS" : (body.paymentStatus || pc.paymentStatus || "PENDING"),
+        paymentSeq: isFree ? assignedSeq : pc.paymentSeq,
+        paymentVerifiedAt: isFree ? verifiedAt : pc.paymentVerifiedAt,
       })
       .where(eq(participantCategories.id, pCatId));
+
+    if (isFree) {
+      await autoPackCategoryGBT(pc.categoryId);
+    }
 
     // Audit Trail
     await db.insert(activityLogs).values({

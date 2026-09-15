@@ -1,6 +1,6 @@
 import { db } from "../db";
 import { eventCategories, participantCategories } from "../db/schema";
-import { eq, and, asc } from "drizzle-orm";
+import { eq, and, asc, sql } from "drizzle-orm";
 
 const TARGET_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
@@ -9,6 +9,14 @@ export interface GbtSlot {
   bantalan: number;
   target: string;
   label: string; // e.g. "1-1A"
+}
+
+export async function getNextPaymentSeq(): Promise<number> {
+  const maxSeqRes = await db
+    .select({ maxSeq: sql<number>`COALESCE(MAX(${participantCategories.paymentSeq}), 0)` })
+    .from(participantCategories)
+    .where(eq(participantCategories.paymentStatus, "LUNAS"));
+  return (maxSeqRes[0]?.maxSeq || 0) + 1;
 }
 
 export function calculateSlot(
@@ -64,7 +72,12 @@ export async function autoPackCategoryGBT(categoryId: string): Promise<number> {
       eq(participantCategories.categoryId, categoryId),
       eq(participantCategories.paymentStatus, "LUNAS")
     ),
-    orderBy: [asc(participantCategories.paymentSeq), asc(participantCategories.paymentVerifiedAt)],
+    orderBy: [
+      asc(participantCategories.paymentSeq),
+      asc(participantCategories.paymentVerifiedAt),
+      asc(participantCategories.createdAt),
+      asc(participantCategories.id),
+    ],
   });
 
   // Himpun semua slot yang sudah ditempati oleh peserta manual
