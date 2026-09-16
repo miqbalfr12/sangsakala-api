@@ -93,6 +93,402 @@ adminRouter.get("/stats", async (c) => {
   }
 });
 
+// Helper normalisasi nama provinsi
+function normalizeProvince(raw: string | null | undefined): { normalized: string; raw: string } {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || trimmed === "-" || trimmed === "--") {
+    return { normalized: "(Belum Diisi)", raw: "-" };
+  }
+  const upper = trimmed.toUpperCase().replace(/\s+/g, " ");
+  const clean = upper.replace(/[^A-Z0-9]/g, "");
+
+  if (clean.includes("JAWABARAT") || clean.includes("WESTJAVA") || clean === "JABAR") {
+    return { normalized: "JAWA BARAT", raw: trimmed };
+  }
+  if (clean.includes("JAWATIMUR") || clean.includes("EASTJAVA") || clean === "JATIM") {
+    return { normalized: "JAWA TIMUR", raw: trimmed };
+  }
+  if (clean.includes("JAWATENGAH") || clean.includes("CENTRALJAVA") || clean === "JATENG") {
+    return { normalized: "JAWA TENGAH", raw: trimmed };
+  }
+  if (clean.includes("DKIJAKARTA") || clean === "JAKARTA" || clean === "DKI") {
+    return { normalized: "DKI JAKARTA", raw: trimmed };
+  }
+  if (clean.includes("DIYOGYAKARTA") || clean.includes("YOGYAKARTA") || clean === "DIY" || clean === "JOGJA") {
+    return { normalized: "D.I. YOGYAKARTA", raw: trimmed };
+  }
+  if (clean.includes("BANTEN")) {
+    return { normalized: "BANTEN", raw: trimmed };
+  }
+  if (clean.includes("BALI")) {
+    return { normalized: "BALI", raw: trimmed };
+  }
+  if (clean.includes("NUSATENGGARABARAT") || clean === "NTB") {
+    return { normalized: "NUSA TENGGARA BARAT", raw: trimmed };
+  }
+  if (clean.includes("NUSATENGGARATIMUR") || clean === "NTT") {
+    return { normalized: "NUSA TENGGARA TIMUR", raw: trimmed };
+  }
+  if (clean.includes("LAMPUNG")) {
+    return { normalized: "LAMPUNG", raw: trimmed };
+  }
+  if (clean.includes("SUMATERAUTARA") || clean === "SUMUT") {
+    return { normalized: "SUMATERA UTARA", raw: trimmed };
+  }
+  if (clean.includes("SUMATERABARAT") || clean === "SUMBAR") {
+    return { normalized: "SUMATERA BARAT", raw: trimmed };
+  }
+  if (clean.includes("SUMATERASELATAN") || clean === "SUMSEL") {
+    return { normalized: "SUMATERA SELATAN", raw: trimmed };
+  }
+  if (clean.includes("RIAU") && !clean.includes("KEPULAUANRIAU")) {
+    return { normalized: "RIAU", raw: trimmed };
+  }
+  if (clean.includes("KEPULAUANRIAU") || clean === "KEPRI") {
+    return { normalized: "KEPULAUAN RIAU", raw: trimmed };
+  }
+  if (clean.includes("JAMBI")) {
+    return { normalized: "JAMBI", raw: trimmed };
+  }
+  if (clean.includes("BENGKULU")) {
+    return { normalized: "BENGKULU", raw: trimmed };
+  }
+  if (clean.includes("ACEH")) {
+    return { normalized: "ACEH", raw: trimmed };
+  }
+  if (clean.includes("BANGKABELITUNG") || clean.includes("BABEL")) {
+    return { normalized: "KEP. BANGKA BELITUNG", raw: trimmed };
+  }
+  if (clean.includes("KALIMANTANBARAT") || clean === "KALBAR") {
+    return { normalized: "KALIMANTAN BARAT", raw: trimmed };
+  }
+  if (clean.includes("KALIMANTANTENGAH") || clean === "KALTENG") {
+    return { normalized: "KALIMANTAN TENGAH", raw: trimmed };
+  }
+  if (clean.includes("KALIMANTANSELATAN") || clean === "KALSEL") {
+    return { normalized: "KALIMANTAN SELATAN", raw: trimmed };
+  }
+  if (clean.includes("KALIMANTANTIMUR") || clean === "KALTIM") {
+    return { normalized: "KALIMANTAN TIMUR", raw: trimmed };
+  }
+  if (clean.includes("KALIMANTANUTARA") || clean === "KALTARA") {
+    return { normalized: "KALIMANTAN UTARA", raw: trimmed };
+  }
+  if (clean.includes("SULAWESISELATAN") || clean === "SULSEL") {
+    return { normalized: "SULAWESI SELATAN", raw: trimmed };
+  }
+  if (clean.includes("SULAWESIUTARA") || clean === "SULUT") {
+    return { normalized: "SULAWESI UTARA", raw: trimmed };
+  }
+  if (clean.includes("SULAWESITENGAH") || clean === "SULTENG") {
+    return { normalized: "SULAWESI TENGAH", raw: trimmed };
+  }
+  if (clean.includes("SULAWESITENGGARA") || clean === "SULTRA") {
+    return { normalized: "SULAWESI TENGGARA", raw: trimmed };
+  }
+  if (clean.includes("GORONTALO")) {
+    return { normalized: "GORONTALO", raw: trimmed };
+  }
+  if (clean.includes("SULAWESIBARAT") || clean === "SULBAR") {
+    return { normalized: "SULAWESI BARAT", raw: trimmed };
+  }
+  if (clean.includes("MALUKUUTARA")) {
+    return { normalized: "MALUKU UTARA", raw: trimmed };
+  }
+  if (clean.includes("MALUKU")) {
+    return { normalized: "MALUKU", raw: trimmed };
+  }
+  if (clean.includes("PAPUA")) {
+    return { normalized: "PAPUA", raw: trimmed };
+  }
+
+  return { normalized: upper, raw: trimmed };
+}
+
+// ==========================================
+// 1b. GET /admin/recap
+// Rekapitulasi Sebaran Provinsi & Kelengkapan Data
+// ==========================================
+adminRouter.get("/recap", async (c) => {
+  try {
+    const allCats = await db.query.eventCategories.findMany();
+    const catMap = new Map<string, typeof allCats[0]>();
+    for (const cat of allCats) {
+      catMap.set(cat.id, cat);
+    }
+
+    const allParts = await db.query.participants.findMany({
+      orderBy: [asc(participants.name)],
+    });
+
+    const allPCats = await db.query.participantCategories.findMany();
+    const pCatMap = new Map<string, typeof allPCats>();
+    for (const pc of allPCats) {
+      const list = pCatMap.get(pc.participantId) || [];
+      list.push(pc);
+      pCatMap.set(pc.participantId, list);
+    }
+
+    const isFilled = (val: string | null | undefined): boolean => {
+      if (!val) return false;
+      const t = val.trim();
+      return t !== "" && t !== "-" && t !== "--";
+    };
+
+    const provStatsMap = new Map<string, { count: number; rawVariants: Set<string> }>();
+
+    const pelajarIncomplete: any[] = [];
+    const dewasaIncomplete: any[] = [];
+    const officialNoPhoto: any[] = [];
+
+    let totalPelajar = 0;
+    let totalDewasa = 0;
+    let totalOfficial = 0;
+
+    let pelajarNoNisnNoWilayahCount = 0;
+    let pelajarNoNisnHasWilayahCount = 0;
+    let pelajarHasNisnNoWilayahCount = 0;
+
+    for (const p of allParts) {
+      const pCats = pCatMap.get(p.id) || [];
+      const userCats = pCats.map((pc) => catMap.get(pc.categoryId)).filter(Boolean);
+
+      const isPelajar = userCats.some(
+        (cat) =>
+          cat?.slug &&
+          (cat.slug.startsWith("u9") ||
+            cat.slug.startsWith("u12") ||
+            cat.slug.startsWith("u15") ||
+            cat.slug.startsWith("u-") ||
+            cat.name.toLowerCase().startsWith("u9") ||
+            cat.name.toLowerCase().startsWith("u12") ||
+            cat.name.toLowerCase().startsWith("u15"))
+      );
+
+      const isOfficial = userCats.some(
+        (cat) =>
+          Boolean(cat?.isOfficial) ||
+          (cat?.slug && (cat.slug.includes("official") || cat.slug.includes("pendamping"))) ||
+          (cat?.name && cat.name.toLowerCase().includes("official"))
+      );
+
+      const isDewasa =
+        !isOfficial &&
+        userCats.some(
+          (cat) =>
+            cat?.slug &&
+            (cat.slug.startsWith("dewasa") ||
+              cat.slug.startsWith("umum") ||
+              cat.name.toLowerCase().includes("dewasa") ||
+              cat.name.toLowerCase().includes("umum"))
+        );
+
+      if (isPelajar) totalPelajar++;
+      if (isDewasa) totalDewasa++;
+      if (isOfficial) totalOfficial++;
+
+      // 1. Hitung Sebaran Provinsi
+      const rawProv = isFilled(p.provinsi)
+        ? p.provinsi
+        : isFilled(p.koordinatorProvinsi)
+        ? p.koordinatorProvinsi
+        : "";
+      const { normalized, raw } = normalizeProvince(rawProv);
+      const existingProv = provStatsMap.get(normalized) || { count: 0, rawVariants: new Set<string>() };
+      existingProv.count++;
+      if (raw && raw !== "-") existingProv.rawVariants.add(raw);
+      provStatsMap.set(normalized, existingProv);
+
+      // Data Checks
+      const hasNisn = isFilled(p.nisn);
+      const hasProv = isFilled(p.provinsi) || isFilled(p.koordinatorProvinsi);
+      const hasKab = isFilled(p.kabupatenKota) || isFilled(p.koordinatorKabupatenKota);
+      const hasWilayah = hasProv && hasKab;
+
+      const paymentStatuses = Array.from(new Set(pCats.map((pc) => pc.paymentStatus))).join(", ") || "PENDING";
+      const contactWa = isFilled(p.whatsapp) ? p.whatsapp : isFilled(p.koordinatorWhatsapp) ? p.koordinatorWhatsapp : "-";
+      const resolvedProv = isFilled(p.provinsi) ? p.provinsi! : isFilled(p.koordinatorProvinsi) ? p.koordinatorProvinsi! : "-";
+      const resolvedKab = isFilled(p.kabupatenKota) ? p.kabupatenKota! : isFilled(p.koordinatorKabupatenKota) ? p.koordinatorKabupatenKota! : "-";
+
+      // 2. Cek Pelajar Belum Lengkap Data
+      if (isPelajar) {
+        if (!hasNisn || !hasWilayah) {
+          let subtype: "NO_NISN_NO_WILAYAH" | "NO_NISN_HAS_WILAYAH" | "HAS_NISN_NO_WILAYAH";
+          const missingItems: string[] = [];
+
+          if (!hasNisn && !hasWilayah) {
+            subtype = "NO_NISN_NO_WILAYAH";
+            missingItems.push("NISN");
+            if (!hasProv && !hasKab) missingItems.push("Wilayah (Provinsi & Kab/Kota)");
+            else if (!hasProv) missingItems.push("Provinsi");
+            else missingItems.push("Kab/Kota");
+            pelajarNoNisnNoWilayahCount++;
+          } else if (!hasNisn && hasWilayah) {
+            subtype = "NO_NISN_HAS_WILAYAH";
+            missingItems.push("NISN");
+            pelajarNoNisnHasWilayahCount++;
+          } else {
+            subtype = "HAS_NISN_NO_WILAYAH";
+            if (!hasProv && !hasKab) missingItems.push("Wilayah (Provinsi & Kab/Kota)");
+            else if (!hasProv) missingItems.push("Provinsi");
+            else missingItems.push("Kab/Kota");
+            pelajarHasNisnNoWilayahCount++;
+          }
+
+          pelajarIncomplete.push({
+            id: p.id,
+            uniqueId: p.uniqueId,
+            name: p.name,
+            gender: p.gender || "-",
+            kategori: userCats
+              .filter(
+                (c) =>
+                  c?.slug &&
+                  (c.slug.startsWith("u9") ||
+                    c.slug.startsWith("u12") ||
+                    c.slug.startsWith("u15") ||
+                    c.slug.startsWith("u-") ||
+                    c.name.toLowerCase().startsWith("u9") ||
+                    c.name.toLowerCase().startsWith("u12") ||
+                    c.name.toLowerCase().startsWith("u15"))
+              )
+              .map((c) => c?.name)
+              .join(", "),
+            orderId: p.orderId,
+            asalSekolah: p.asalSekolah || "-",
+            kontingen: p.kontingen || "-",
+            whatsapp: p.whatsapp || "-",
+            koordinatorName: p.koordinatorName || "-",
+            koordinatorWhatsapp: p.koordinatorWhatsapp || "-",
+            contactWa,
+            nisn: p.nisn || "-",
+            hasNisn,
+            hasProv,
+            hasKab,
+            hasWilayah,
+            provinsi: resolvedProv,
+            kabupatenKota: resolvedKab,
+            missing: missingItems.join(", "),
+            subtype,
+            paymentStatus: paymentStatuses,
+            fotoUrl: p.fotoUrl || null,
+          });
+        }
+      }
+
+      // 3. Cek Dewasa Belum Lengkap Wilayah
+      if (isDewasa) {
+        if (!hasWilayah) {
+          const missingItems: string[] = [];
+          if (!hasProv && !hasKab) missingItems.push("Wilayah (Provinsi & Kab/Kota)");
+          else if (!hasProv) missingItems.push("Provinsi");
+          else missingItems.push("Kab/Kota");
+
+          dewasaIncomplete.push({
+            id: p.id,
+            uniqueId: p.uniqueId,
+            name: p.name,
+            gender: p.gender || "-",
+            kategori: userCats
+              .filter(
+                (c) =>
+                  c?.slug &&
+                  (c.slug.startsWith("dewasa") ||
+                    c.slug.startsWith("umum") ||
+                    c.name.toLowerCase().includes("dewasa") ||
+                    c.name.toLowerCase().includes("umum"))
+              )
+              .map((c) => c?.name)
+              .join(", "),
+            orderId: p.orderId,
+            kontingen: p.kontingen || "-",
+            whatsapp: p.whatsapp || "-",
+            koordinatorName: p.koordinatorName || "-",
+            koordinatorWhatsapp: p.koordinatorWhatsapp || "-",
+            contactWa,
+            hasProv,
+            hasKab,
+            provinsi: resolvedProv,
+            kabupatenKota: resolvedKab,
+            missing: missingItems.join(", "),
+            paymentStatus: paymentStatuses,
+            fotoUrl: p.fotoUrl || null,
+          });
+        }
+      }
+
+      // 4. Cek Official Belum Upload Foto
+      if (isOfficial) {
+        const hasPhoto = isFilled(p.fotoUrl) && !p.fotoUrl!.includes("placeholder") && !p.fotoUrl!.includes("default");
+        if (!hasPhoto) {
+          officialNoPhoto.push({
+            id: p.id,
+            uniqueId: p.uniqueId,
+            name: p.name,
+            kategori: userCats
+              .filter(
+                (c) =>
+                  Boolean(c?.isOfficial) ||
+                  (c?.slug && (c.slug.includes("official") || c.slug.includes("pendamping"))) ||
+                  (c?.name && c.name.toLowerCase().includes("official"))
+              )
+              .map((c) => c?.name)
+              .join(", "),
+            orderId: p.orderId,
+            kontingen: p.kontingen || "-",
+            whatsapp: p.whatsapp || "-",
+            koordinatorName: p.koordinatorName || "-",
+            koordinatorWhatsapp: p.koordinatorWhatsapp || "-",
+            contactWa,
+            fotoUrl: p.fotoUrl || null,
+            paymentStatus: paymentStatuses,
+          });
+        }
+      }
+    }
+
+    const totalParticipantsCount = allParts.length;
+    const provincesList = Array.from(provStatsMap.entries())
+      .map(([name, data]) => ({
+        province: name,
+        count: data.count,
+        percentage:
+          totalParticipantsCount > 0
+            ? Number(((data.count / totalParticipantsCount) * 100).toFixed(1))
+            : 0,
+        rawVariants: Array.from(data.rawVariants),
+        isUnfilled: name === "(Belum Diisi)",
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    const knownProvincesCount = provincesList.filter((p) => !p.isUnfilled).length;
+
+    return c.json({
+      success: true,
+      summary: {
+        totalPeserta: totalParticipantsCount,
+        totalProvinsi: knownProvincesCount,
+        totalPelajar,
+        totalPelajarIncomplete: pelajarIncomplete.length,
+        pelajarNoNisnNoWilayahCount,
+        pelajarNoNisnHasWilayahCount,
+        pelajarHasNisnNoWilayahCount,
+        totalDewasa,
+        dewasaIncompleteCount: dewasaIncomplete.length,
+        totalOfficial,
+        officialNoPhotoCount: officialNoPhoto.length,
+      },
+      provinces: provincesList,
+      pelajarIncomplete,
+      dewasaIncomplete,
+      officialNoPhoto,
+    });
+  } catch (error: any) {
+    console.error("❌ [Admin Recap Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
 // ==========================================
 // 2. GET /admin/participants
 // List Peserta dengan Filter & Search
