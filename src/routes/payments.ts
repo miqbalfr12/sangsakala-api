@@ -346,17 +346,29 @@ paymentsRouter.post("/validate", async (c) => {
       return c.json({ success: false, message: "Akses ditolak. PIN tidak valid." }, 401);
     }
 
-    if (!orderId) {
-      return c.json({ success: false, message: "Order ID harus diisi." }, 400);
+    const targetId = (orderId || "").trim();
+    if (!targetId) {
+      return c.json({ success: false, message: "Order ID atau ID Peserta harus diisi." }, 400);
     }
 
-    // 1. Cari semua peserta dengan Order ID ini
-    const affectedParticipants = await db.query.participants.findMany({
-      where: eq(participants.orderId, orderId),
+    // 1. Cari peserta berdasarkan Order ID (ORD-XXXXXX) atau ID Peserta (P-XXXXXX)
+    let affectedParticipants = await db.query.participants.findMany({
+      where: eq(participants.orderId, targetId),
     });
 
+    let isParticipantIdSearch = false;
     if (affectedParticipants.length === 0) {
-      return c.json({ success: false, message: "Tidak ada peserta ditemukan untuk Order ID ini." }, 404);
+      const singleParticipant = await db.query.participants.findFirst({
+        where: eq(participants.uniqueId, targetId),
+      });
+      if (singleParticipant) {
+        affectedParticipants = [singleParticipant];
+        isParticipantIdSearch = true;
+      }
+    }
+
+    if (affectedParticipants.length === 0) {
+      return c.json({ success: false, message: `Tidak ada data ditemukan untuk Order ID / ID Peserta: "${targetId}".` }, 404);
     }
 
     // 2. Cari sequence pembayaran tertinggi saat ini
@@ -366,7 +378,7 @@ paymentsRouter.post("/validate", async (c) => {
       .where(eq(participantCategories.paymentStatus, "LUNAS"));
     let currentSeq = maxSeqRes[0]?.maxSeq || 0;
 
-    // 3. Update status pembayaran menjadi LUNAS untuk semua peserta dalam order ini
+    // 3. Update status pembayaran menjadi LUNAS untuk semua peserta yang terpengaruh
     const affectedCategoryIds = new Set<string>();
 
     for (const part of affectedParticipants) {
@@ -438,27 +450,13 @@ paymentsRouter.post("/validate", async (c) => {
       }
     }
 
-    // 6. Enqueue Dual-Write sync ke Google Sheets via BullMQ (hanya untuk kategori resmi)
-    const isOnlyDemo = Array.from(affectedCategoryIds).every(
-      (catId) => catMap.get(catId)?.slug === "demo-template"
-    );
-
-    if (!isOnlyDemo) {
-      enqueueGasSync("validate-payment", {
-        action: "validate-payment",
-        orderId,
-        spreadsheetId: MASTER_SPREADSHEET_ID,
-        isMaster: true,
-        isResend: !!isResend,
-        verifiedBy: authCheck.userName,
-      }).catch((err) => console.warn("⚠️ [Payments] GAS sync enqueue warning:", err));
-    } else {
-      console.log("🛡️ [Payments Sandbox] Validasi pembayaran kategori simulasi, TIDAK mengantrekan sync ke Google Sheets live (Aman).");
-    }
+    // 6. Google Apps Script dinonaktifkan (100% PostgreSQL Single Source of Truth)
 
     return c.json({
       success: true,
-      message: "Validasi berhasil. Status LUNAS dan slot G-BT telah dialokasikan.",
+      message: isParticipantIdSearch
+        ? `Validasi/kirim tiket berhasil untuk Peserta ${affectedParticipants[0].name} (${affectedParticipants[0].uniqueId}).`
+        : "Validasi berhasil. Status LUNAS dan slot G-BT telah dialokasikan.",
       participants: participantsPayload,
     });
   } catch (error: any) {
