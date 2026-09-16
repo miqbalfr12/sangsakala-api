@@ -231,7 +231,7 @@ paymentsRouter.get("/pending", async (c) => {
 
       // 1. Masukkan ke DAFTAR LUNAS jika ada peserta/kategori yang lunas (atau bypass / free pass)
       const isEntirelySettled = unpaidCategoriesCount === 0;
-      const hasLunasPortion = isFreeBypass || totalLunas > 0 || (lunasPesertaList.length > 0 && totalBelumBayar === 0);
+      const hasLunasPortion = isFreeBypass || totalLunas > 0 || lunasPesertaList.length > 0;
 
       if (hasLunasPortion) {
         lunasOrdersMap[oid] = {
