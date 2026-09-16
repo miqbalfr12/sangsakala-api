@@ -5,6 +5,7 @@ import {
   participants,
   participantCategories,
   eventCategories,
+  activityLogs,
 } from "../db/schema";
 import { autoPackCategoryGBT } from "../lib/gbt";
 import { saveBase64File } from "../lib/storage";
@@ -698,6 +699,20 @@ paymentsRouter.post("/free-bypass", async (c) => {
         })
         .where(eq(participantCategories.id, pCatId));
 
+      const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+      await db.insert(activityLogs).values({
+        action: "toggle_category_free_pass",
+        userName: authCheck.userName || "Panitia Validasi",
+        ipAddress,
+        detail: {
+          pCatId,
+          participantId: pc.participantId,
+          categoryId: pc.categoryId,
+          isFreePass: Boolean(isFree),
+          source: "payments_free_bypass",
+        },
+      });
+
       return c.json({
         success: true,
         message: isFree
@@ -735,6 +750,19 @@ paymentsRouter.post("/free-bypass", async (c) => {
         })
         .where(eq(participantCategories.participantId, part.id));
     }
+
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+    await db.insert(activityLogs).values({
+      action: "payments_order_free_bypass",
+      userName: authCheck.userName || "Panitia Validasi",
+      ipAddress,
+      detail: {
+        orderId,
+        isFreeBypass: Boolean(isFree),
+        affectedParticipantsCount: matchedParts.length,
+        source: "payments_free_bypass",
+      },
+    });
 
     return c.json({
       success: true,

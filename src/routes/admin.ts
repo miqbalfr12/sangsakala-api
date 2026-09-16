@@ -463,6 +463,66 @@ adminRouter.get("/recap", async (c) => {
 
     const knownProvincesCount = provincesList.filter((p) => !p.isUnfilled).length;
 
+    // Kumpulkan Peserta Free Pass & Log Free Pass
+    const freePassList: any[] = [];
+    const partMap = new Map<string, typeof allParts[0]>();
+    for (const p of allParts) {
+      partMap.set(p.id, p);
+      const pCats = pCatMap.get(p.id) || [];
+      for (const pc of pCats) {
+        if (pc.isFreePass || p.isFreeBypass) {
+          const cat = catMap.get(pc.categoryId);
+          freePassList.push({
+            id: p.id,
+            pCatId: pc.id,
+            uniqueId: p.uniqueId,
+            name: p.name,
+            gender: p.gender || "-",
+            orderId: p.orderId,
+            categoryId: pc.categoryId,
+            categoryName: cat?.name || "-",
+            categorySlug: cat?.slug || "-",
+            isFreePass: Boolean(pc.isFreePass),
+            isFreeBypass: Boolean(p.isFreeBypass),
+            paymentStatus: pc.paymentStatus,
+            paymentSeq: pc.paymentSeq,
+            verifiedAt: pc.paymentVerifiedAt,
+            createdAt: pc.createdAt,
+            kontingen: p.kontingen || "-",
+            koordinatorName: p.koordinatorName || "-",
+            contactWa: isFilled(p.whatsapp) ? p.whatsapp : isFilled(p.koordinatorWhatsapp) ? p.koordinatorWhatsapp : "-",
+          });
+        }
+      }
+    }
+
+    const rawFreePassLogs = await db.query.activityLogs.findMany({
+      where: or(
+        eq(activityLogs.action, "toggle_category_free_pass"),
+        eq(activityLogs.action, "payments_free_bypass")
+      ),
+      orderBy: [desc(activityLogs.createdAt)],
+      limit: 100,
+    });
+
+    const freePassLogs = rawFreePassLogs.map((l) => {
+      const detail: any = l.detail || {};
+      const part = detail.participantId ? partMap.get(detail.participantId) : null;
+      const cat = detail.categoryId ? catMap.get(detail.categoryId) : null;
+      return {
+        id: l.id,
+        userName: l.userName || "Admin",
+        action: l.action,
+        isFreePass: detail.isFreePass ?? detail.isFree ?? true,
+        participantName: part?.name || detail.name || "-",
+        uniqueId: part?.uniqueId || detail.uniqueId || "-",
+        orderId: part?.orderId || detail.orderId || "-",
+        categoryName: cat?.name || detail.categoryName || "-",
+        createdAt: l.createdAt,
+        ipAddress: l.ipAddress || "-",
+      };
+    });
+
     return c.json({
       success: true,
       summary: {
@@ -477,11 +537,14 @@ adminRouter.get("/recap", async (c) => {
         dewasaIncompleteCount: dewasaIncomplete.length,
         totalOfficial,
         officialNoPhotoCount: officialNoPhoto.length,
+        totalFreePass: freePassList.length,
       },
       provinces: provincesList,
       pelajarIncomplete,
       dewasaIncomplete,
       officialNoPhoto,
+      freePassList,
+      freePassLogs,
     });
   } catch (error: any) {
     console.error("❌ [Admin Recap Error]:", error);
@@ -864,9 +927,16 @@ adminRouter.post("/participants", async (c) => {
     }
 
     // Audit Trail
+    const user = c.get("user") as any;
+    const userName = user?.name || "Admin";
+    const userId = user?.userId && isUUID(user.userId) ? user.userId : null;
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+
     await db.insert(activityLogs).values({
       action: "create_manual_participant",
-      userName: "Admin",
+      userId,
+      userName,
+      ipAddress,
       detail: {
         participantId: newParticipant.id,
         uniqueId: newParticipant.uniqueId,
@@ -1013,9 +1083,16 @@ adminRouter.patch("/participants/:id", async (c) => {
     }
 
     // Audit Trail
+    const user = c.get("user") as any;
+    const userName = user?.name || "Admin";
+    const userId = user?.userId && isUUID(user.userId) ? user.userId : null;
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+
     await db.insert(activityLogs).values({
       action: "edit_participant",
-      userName: "Admin",
+      userId,
+      userName,
+      ipAddress,
       detail: {
         participantId: id,
         uniqueId: existing.uniqueId,
@@ -1228,9 +1305,16 @@ adminRouter.patch("/participant-categories/:pCatId/free-pass", async (c) => {
     }
 
     // Audit Trail
+    const user = c.get("user") as any;
+    const userName = user?.name || "Admin";
+    const userId = user?.userId && isUUID(user.userId) ? user.userId : null;
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+
     await db.insert(activityLogs).values({
       action: "toggle_category_free_pass",
-      userName: "Admin",
+      userId,
+      userName,
+      ipAddress,
       detail: {
         pCatId,
         participantId: pc.participantId,
