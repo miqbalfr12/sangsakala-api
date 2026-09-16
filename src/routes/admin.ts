@@ -679,6 +679,12 @@ adminRouter.post("/participants/:id/categories", async (c) => {
     if (isLunas) {
       assignedSeq = await getNextPaymentSeq();
       verifiedAt = new Date();
+    } else if (participant.isFreeBypass) {
+      // Jika peserta sebelumnya diset Free Bypass tapi ditambahkan kategori belum lunas
+      await db
+        .update(participants)
+        .set({ isFreeBypass: false })
+        .where(eq(participants.id, id));
     }
 
     const [inserted] = await db

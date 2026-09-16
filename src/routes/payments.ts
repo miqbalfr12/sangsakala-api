@@ -60,7 +60,12 @@ paymentsRouter.get("/pending", async (c) => {
     const belumBayarMap: Record<string, any> = {};
 
     for (const [oid, parts] of orderGroups.entries()) {
-      let isFreeBypass = parts.some((p) => p.isFreeBypass);
+      let rawFreeBypass = parts.some((p) => p.isFreeBypass);
+      const hasUnpaidNonFree = parts.some((p) => {
+        const pCats = pCatByParticipant.get(p.id) || [];
+        return pCats.some((pc) => !pc.isFreePass && pc.paymentStatus !== "LUNAS");
+      });
+      let isFreeBypass = rawFreeBypass && !hasUnpaidNonFree;
       let orderKoord = parts[0]?.koordinatorName || (parts[0]?.registrationType === "Individu" ? parts[0].name : "-");
       for (const p of parts) {
         if (p.koordinatorName && (!orderKoord || orderKoord === "-" || orderKoord === "Anonim")) {

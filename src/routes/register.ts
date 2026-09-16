@@ -362,7 +362,12 @@ registerRouter.post("/dashboard-data", async (c) => {
     }
 
     // Cek apakah ada bypass gratis untuk order ini
-    const isFreeBypass = allOrderParts.some((p) => p.isFreeBypass);
+    const rawFreeBypass = allOrderParts.some((p) => p.isFreeBypass);
+    const hasUnpaidNonFree = allOrderParts.some((p) => {
+      const pCats = pCatByPart.get(p.id) || [];
+      return pCats.some((pc) => !pc.isFreePass && pc.paymentStatus !== "LUNAS");
+    });
+    const isFreeBypass = rawFreeBypass && !hasUnpaidNonFree;
 
     let totalTagihan = 0;
     let totalLunas = 0;
