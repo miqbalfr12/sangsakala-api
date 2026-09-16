@@ -451,7 +451,22 @@ paymentsRouter.post("/validate", async (c) => {
       }
     }
 
-    // 6. Google Apps Script dinonaktifkan (100% PostgreSQL Single Source of Truth)
+    // 6. Audit Trail Validasi Pembayaran
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+    await db.insert(activityLogs).values({
+      action: isResend ? "resend_payment_ticket" : "validate_payment",
+      userName: authCheck.userName || "Panitia Validasi",
+      ipAddress,
+      detail: {
+        targetId,
+        orderId: affectedParticipants[0]?.orderId,
+        participantCount: affectedParticipants.length,
+        participantNames: affectedParticipants.map((p) => `${p.name} (${p.uniqueId})`).join(", "),
+        isResend: Boolean(isResend),
+        verifiedBy: authCheck.userName,
+        role: authCheck.role,
+      },
+    });
 
     return c.json({
       success: true,
@@ -542,6 +557,22 @@ paymentsRouter.post("/reject", async (c) => {
         console.warn(`⚠️ [Reject Payment] Tidak ada nomor WhatsApp untuk Order ID: ${orderId}`);
       }
     }
+
+    // Audit Trail Penolakan Pembayaran
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+    await db.insert(activityLogs).values({
+      action: "reject_payment",
+      userName: authCheck.userName || "Panitia Validasi",
+      ipAddress,
+      detail: {
+        orderId,
+        alasan: rejectReason,
+        recipientName,
+        recipientPhone,
+        rejectedBy: authCheck.userName,
+        role: authCheck.role,
+      },
+    });
 
     return c.json({
       success: true,

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { db } from "../db";
-import { panitiaUsers } from "../db/schema";
+import { panitiaUsers, activityLogs } from "../db/schema";
 import {
   signAccessToken,
   createRefreshToken,
@@ -52,6 +52,17 @@ const handleLogin = async (c: any) => {
     };
     const accessToken = signAccessToken(userPayload);
     const refreshToken = await createRefreshToken(userPayload.userId);
+
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+    await db.insert(activityLogs).values({
+      action: "login",
+      userName: userPayload.name,
+      ipAddress,
+      detail: {
+        role: userPayload.role,
+        method: "master_pin",
+      },
+    }).catch((err) => console.warn("⚠️ [Auth] Failed to log master login:", err));
 
     return c.json({
       success: true,
@@ -113,6 +124,18 @@ const handleLogin = async (c: any) => {
 
   const accessToken = signAccessToken(userPayload);
   const refreshToken = await createRefreshToken(matchedUser.id);
+
+  const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+  await db.insert(activityLogs).values({
+    action: "login",
+    userId: matchedUser.id,
+    userName: userPayload.name,
+    ipAddress,
+    detail: {
+      role: userPayload.role,
+      method: "user_pin",
+    },
+  }).catch((err) => console.warn("⚠️ [Auth] Failed to log user login:", err));
 
   return c.json({
     success: true,

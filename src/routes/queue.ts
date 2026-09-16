@@ -7,6 +7,7 @@ import {
   participants,
   scoreQueue,
   panitiaUsers,
+  activityLogs,
 } from "../db/schema";
 import { saveBase64File } from "../lib/storage";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
@@ -184,6 +185,22 @@ queueRouter.post("/upload", async (c) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kategori: data.kategori }),
     }).catch(() => {});
+
+    // Audit Log Upload Runner
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+    await db.insert(activityLogs).values({
+      action: "runner_upload",
+      userName: finalRunnerName,
+      ipAddress,
+      detail: {
+        idPeserta: data.idPeserta,
+        namaPeserta: data.namaPeserta,
+        kategori: data.kategori,
+        tahapan: data.tahapan,
+        arrowCount: data.arrowCount,
+        photoUrl: savedFile.relativeUrl,
+      },
+    });
 
     // Berikan Respon Sukses Instan ke Runner (< 50ms)
     return c.json({

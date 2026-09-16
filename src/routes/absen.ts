@@ -5,6 +5,7 @@ import {
   participants,
   participantCategories,
   eventCategories,
+  activityLogs,
 } from "../db/schema";
 import { saveBase64File } from "../lib/storage";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
@@ -198,6 +199,22 @@ absenRouter.post("/", async (c) => {
     } else {
       console.log(`🔒 [Absen Sandbox] Absen untuk ${idPeserta} (${participant.name}) disimpan lokal, GAS sync di-bypass.`);
     }
+
+    // Audit Log Absensi
+    const authCheck = await verifyPanitiaAccess(c, "absen", pin);
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+    await db.insert(activityLogs).values({
+      action: "absen_checkin",
+      userName: authCheck.authorized ? authCheck.userName : (pin ? "Petugas Absen" : "Scan Mandiri / Panitia"),
+      ipAddress,
+      detail: {
+        idPeserta,
+        participantName: participant.name,
+        kontingen: participant.kontingen,
+        hasPhoto: Boolean(photoUrl),
+        photoUrl,
+      },
+    });
 
     return c.json({
       success: true,

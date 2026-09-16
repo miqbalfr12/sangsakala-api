@@ -11,6 +11,7 @@ import {
   rankings,
   panitiaUsers,
   aduanMatches,
+  activityLogs,
 } from "../db/schema";
 import { calculateRambahanScores } from "../lib/scoring";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
@@ -239,6 +240,26 @@ scoresRouter.post("/input", async (c) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kategori: data.kategori }),
     }).catch(() => {});
+
+    // Audit Log Input Skor
+    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
+    await db.insert(activityLogs).values({
+      action: "input_score",
+      userName: finalDataEntryName,
+      ipAddress,
+      detail: {
+        idPeserta: data.idPeserta,
+        kategori: data.kategori,
+        tahapan: data.tahapan,
+        rambahan: data.rambahan,
+        scores: data.scores,
+        totalRambahan: calc.total,
+        jmlPlus: calc.jmlPlus,
+        jml6: calc.jml6,
+        jml5: calc.jml5,
+        enteredBy: finalDataEntryName,
+      },
+    });
 
     return c.json({
       success: true,

@@ -553,6 +553,90 @@ adminRouter.get("/recap", async (c) => {
 });
 
 // ==========================================
+// 1B. GET /admin/activity-logs
+// Audit Trail Seluruh Aktivitas Panitia & Sistem
+// ==========================================
+adminRouter.get("/activity-logs", async (c) => {
+  try {
+    const actionFilter = c.req.query("action") || "all";
+    const search = (c.req.query("search") || "").toLowerCase().trim();
+    const limit = Math.min(parseInt(c.req.query("limit") || "200", 10), 500);
+    const offset = parseInt(c.req.query("offset") || "0", 10);
+
+    let conditions: any[] = [];
+
+    if (actionFilter !== "all") {
+      if (actionFilter === "validasi_pembayaran") {
+        conditions.push(or(eq(activityLogs.action, "validate_payment"), eq(activityLogs.action, "resend_payment_ticket")));
+      } else if (actionFilter === "tolak_pembayaran") {
+        conditions.push(eq(activityLogs.action, "reject_payment"));
+      } else if (actionFilter === "free_pass") {
+        conditions.push(or(eq(activityLogs.action, "toggle_category_free_pass"), eq(activityLogs.action, "payments_free_bypass")));
+      } else if (actionFilter === "peserta") {
+        conditions.push(or(
+          eq(activityLogs.action, "edit_participant"),
+          eq(activityLogs.action, "create_manual_participant"),
+          eq(activityLogs.action, "delete_participant"),
+          eq(activityLogs.action, "import_participants")
+        ));
+      } else if (actionFilter === "gbt") {
+        conditions.push(or(
+          eq(activityLogs.action, "gbt_manual_override"),
+          eq(activityLogs.action, "gbt_bulk_repack"),
+          eq(activityLogs.action, "sync_gbt_to_participants")
+        ));
+      } else if (actionFilter === "skor_absen") {
+        conditions.push(or(
+          eq(activityLogs.action, "input_score"),
+          eq(activityLogs.action, "absen_checkin"),
+          eq(activityLogs.action, "runner_upload")
+        ));
+      } else if (actionFilter === "login") {
+        conditions.push(eq(activityLogs.action, "panitia_login"));
+      } else {
+        conditions.push(eq(activityLogs.action, actionFilter));
+      }
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const logs = await db.query.activityLogs.findMany({
+      where: whereClause,
+      orderBy: [desc(activityLogs.createdAt)],
+      limit,
+      offset,
+    });
+
+    let filteredLogs = logs;
+    if (search) {
+      filteredLogs = logs.filter((l) => {
+        const u = (l.userName || "").toLowerCase();
+        const a = (l.action || "").toLowerCase();
+        const ip = (l.ipAddress || "").toLowerCase();
+        const detailStr = JSON.stringify(l.detail || {}).toLowerCase();
+        return u.includes(search) || a.includes(search) || ip.includes(search) || detailStr.includes(search);
+      });
+    }
+
+    const totalLogsRes = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(activityLogs);
+    const totalLogs = Number(totalLogsRes[0]?.count || 0);
+
+    return c.json({
+      success: true,
+      data: filteredLogs,
+      total: totalLogs,
+      limit,
+      offset,
+    });
+  } catch (error: any) {
+    console.error("❌ [Activity Logs Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
 // 2. GET /admin/participants
 // List Peserta dengan Filter & Search
 // ==========================================
