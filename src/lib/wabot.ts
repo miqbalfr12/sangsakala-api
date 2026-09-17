@@ -2,10 +2,15 @@ export async function sendWhatsAppMessage(nomor: string, pesan: string): Promise
   const wabotUrl = process.env.WABOT_URL || "https://wabot.sangsakala.com/webhook-kirim";
   const wabotApiKey = process.env.WABOT_API_KEY || "SANGSAKALA_RAHASIA_123";
 
-  // Normalisasi nomor: pastikan hanya angka, jika awal 0 ubah ke 62
-  let cleanNumber = nomor.replace(/[^0-9]/g, "");
-  if (cleanNumber.startsWith("0")) {
-    cleanNumber = "62" + cleanNumber.slice(1);
+  // Normalisasi nomor: jika ID grup (@g.us), pertahankan. Jika nomor HP, pastikan hanya angka, jika awal 0 ubah ke 62
+  let cleanNumber = (nomor || "").trim();
+  if (cleanNumber.endsWith("@g.us")) {
+    // ID Group WhatsApp, jangan hilangkan @g.us
+  } else {
+    cleanNumber = cleanNumber.replace(/[^0-9]/g, "");
+    if (cleanNumber.startsWith("0")) {
+      cleanNumber = "62" + cleanNumber.slice(1);
+    }
   }
 
   if (wabotUrl === "disabled" || process.env.DISABLE_WABOT === "true") {
@@ -13,7 +18,7 @@ export async function sendWhatsAppMessage(nomor: string, pesan: string): Promise
     return true;
   }
 
-  if (!cleanNumber || cleanNumber.length < 9) {
+  if (!cleanNumber || (cleanNumber.length < 9 && !cleanNumber.endsWith("@g.us"))) {
     console.warn(`⚠️ [WABOT] Nomor WhatsApp tidak valid: "${nomor}"`);
     return false;
   }

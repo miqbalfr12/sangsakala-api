@@ -143,9 +143,11 @@ app.notFound((c) => {
 
 const PORT = parseInt(process.env.PORT || "4000");
 
-console.log(`🚀 [sangsakala-api] Server berjalan di http://localhost:${PORT}`);
-
-export default {
+const server = Bun.serve({
   port: PORT,
   fetch: app.fetch,
-};
+});
+
+console.log(`🚀 [sangsakala-api] Server berjalan di http://localhost:${server.port}`);
+
+export default server;
