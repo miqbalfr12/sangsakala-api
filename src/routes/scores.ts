@@ -134,7 +134,18 @@ scoresRouter.post("/input", async (c) => {
     const upperTahap = data.tahapan.toUpperCase();
     const tahap = upperTahap.includes("ELIM") ? "ELIMINASI" : "KUALIFIKASI";
 
-    // 1. Simpan ke Tabel score_records (Arsip Nilai per Rambahan)
+    // 1. Simpan ke Tabel score_records (Gantikan skor lama jika ini adalah koreksi/input ulang rambahan)
+    await db
+      .delete(scoreRecords)
+      .where(
+        and(
+          eq(scoreRecords.participantId, participant.id),
+          eq(scoreRecords.categoryId, category.id),
+          eq(scoreRecords.tahap, tahap),
+          eq(scoreRecords.rambahanNumber, data.rambahan)
+        )
+      );
+
     await db.insert(scoreRecords).values({
       participantId: participant.id,
       eventId: event.id,
@@ -212,6 +223,9 @@ scoresRouter.post("/input", async (c) => {
 
     // 3. Update / Recalculate Klasemen (Rankings) untuk Kategori Ini
     await updateCategoryRankings(event.id, category.id, tahap, category.quotaEliminasi || 32);
+
+    // 🚀 Invalidate Cache In-Memory API secara instan saat data entry/runner memasukkan skor baru
+    invalidateViewerCache(category.slug);
 
     // 4. Antrekan Dual-Write ke Google Sheets (Background)
     // BYPASS: Jangan sinkronkan ke Master Spreadsheet live jika kategori simulasi/demo lokal
@@ -549,6 +563,18 @@ scoresRouter.get("/stages/:slug", async (c) => {
   }
 });
 
+// Map Cache In-Memory per Kategori di API
+const viewerCache = new Map<string, { data: any; timestamp: number }>();
+const VIEWER_CACHE_TTL = 3 * 1000; // 3 detik TTL cache API
+
+export function invalidateViewerCache(categorySlug?: string) {
+  if (categorySlug) {
+    viewerCache.delete(categorySlug.toLowerCase().trim());
+  } else {
+    viewerCache.clear();
+  }
+}
+
 // ==========================================
 // 8. GET /scores/viewer/:categorySlug
 // Endpoint komprehensif untuk score-viewer publik (100% PostgreSQL Lokal & Realtime)
@@ -556,6 +582,13 @@ scoresRouter.get("/stages/:slug", async (c) => {
 scoresRouter.get("/viewer/:categorySlug", async (c) => {
   try {
     const categorySlug = c.req.param("categorySlug");
+    const slugKey = categorySlug.toLowerCase().trim();
+
+    // 🚀 Cek In-Memory Cache API (Sangat cepat < 2ms)
+    const cached = viewerCache.get(slugKey);
+    if (cached && Date.now() - cached.timestamp < VIEWER_CACHE_TTL) {
+      return c.json(cached.data);
+    }
 
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categorySlug);
     const category = await db.query.eventCategories.findFirst({
@@ -623,13 +656,14 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       };
     });
 
-    // 5. Ambil scoreRecords per rambahan (skor arrow & total)
+    // 5. Ambil scoreRecords per rambahan (skor arrow & total - Ambil yang paling baru/terakhir jika ada koreksi)
     const allScoreRecs = await db.query.scoreRecords.findMany({
       where: eq(scoreRecords.categoryId, category.id),
-      orderBy: [asc(scoreRecords.rambahanNumber)],
+      orderBy: [asc(scoreRecords.createdAt)],
     });
     const scoreRecordMap = new Map<string, typeof allScoreRecs[0]>();
     allScoreRecs.forEach((sr) => {
+      // Map akan otomatis menimpa skor lama dengan skor yang paling akhir di-input/dikoreksi
       scoreRecordMap.set(`${sr.participantId}-${sr.tahap?.toUpperCase()}-${sr.rambahanNumber}`, sr);
     });
 
@@ -646,66 +680,26 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
     const numArrowsKual = category.arrowKualifikasi || 6;
     const numArrowsElim = category.arrowEliminasi || 6;
 
-    // Helper membuat baris PesertaData
+    // Helper membuat baris PesertaData (Menggabungkan peserta yang sudah ber-skor & yang belum)
     const buildPesertaDataList = (
       rankList: typeof catRankings,
       tahap: "KUALIFIKASI" | "ELIMINASI",
       numRambahan: number,
       numArrows: number
     ) => {
-      // Pastikan hanya peserta berstatus LUNAS yang muncul di tabel
-      const activeRankList = rankList.filter((r) => pCatMap.has(r.participantId));
+      const isKual = tahap === "KUALIFIKASI";
+      const rankMap = new Map<string, typeof catRankings[0]>();
+      rankList.forEach((r) => {
+        if (r.tahap?.toUpperCase() === tahap) {
+          rankMap.set(r.participantId, r);
+        }
+      });
 
-      if (activeRankList.length > 0) {
-        return activeRankList.map((r) => {
-          const p = partMap.get(r.participantId);
-          const pc = pCatMap.get(r.participantId);
-          const isKual = tahap === "KUALIFIKASI";
-          const gelVal = isKual ? pc?.gelombangKual : (pc?.gelombangElim ?? pc?.gelombangKual);
-          const banVal = isKual ? pc?.bantalanKual : (pc?.bantalanElim ?? pc?.bantalanKual);
-          const tgtVal = isKual ? pc?.targetKual : (pc?.targetElim ?? pc?.targetKual);
-          const gbtVal = isKual ? pc?.gbtKualLabel : (pc?.gbtElimLabel ?? pc?.gbtKualLabel);
-
-          const gel = gelVal ? gelVal.toString() : (gbtVal?.includes("-") ? gbtVal.split("-")[0] : "-");
-          const ban = banVal
-            ? `${banVal}${tgtVal || ""}`
-            : (gbtVal?.includes("-") ? gbtVal.split("-").slice(1).join("-") : "-");
-          const gbt = (gbtVal && gbtVal !== "-")
-            ? gbtVal
-            : (gel !== "-" && ban !== "-" ? `${gel}-${ban}` : "-");
-
-          const rambahanData = [];
-          for (let num = 1; num <= numRambahan; num++) {
-            const rec = scoreRecordMap.get(`${r.participantId}-${tahap}-${num}`);
-            const rawArrows = rec?.scores || [];
-            const arrows = Array.from({ length: numArrows }, (_, idx) => {
-              const val = rawArrows[idx];
-              return val !== undefined && val !== null && val !== "" ? val : "-";
-            });
-            rambahanData.push({
-              nomor: num,
-              arrows,
-              totalRambahan: rec ? rec.total : "-",
-            });
-          }
-
-          return {
-            gelombang: gel,
-            bantalan: ban,
-            gbt,
-            nama: p?.name || "-",
-            kontingen: p?.kontingen || "-",
-            totalSkor: r.totalSkor !== null && r.totalSkor !== undefined ? r.totalSkor : "-",
-            rank: r.rank ? r.rank.toString() : "-",
-            rambahanData,
-          };
-        });
-      }
-
-      // Jika belum ada ranking, tampilkan seluruh peserta terdaftar
-      return pCats.map((pc) => {
+      // 1. Map seluruh peserta terdaftar (pCats)
+      const list = pCats.map((pc) => {
         const p = partMap.get(pc.participantId);
-        const isKual = tahap === "KUALIFIKASI";
+        const r = rankMap.get(pc.participantId);
+
         const gelVal = isKual ? pc.gelombangKual : (pc.gelombangElim ?? pc.gelombangKual);
         const banVal = isKual ? pc.bantalanKual : (pc.bantalanElim ?? pc.bantalanKual);
         const tgtVal = isKual ? pc.targetKual : (pc.targetElim ?? pc.targetKual);
@@ -721,24 +715,55 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
 
         const rambahanData = [];
         for (let num = 1; num <= numRambahan; num++) {
+          const rec = scoreRecordMap.get(`${pc.participantId}-${tahap}-${num}`);
+          const rawArrows = rec?.scores || [];
+          const arrows = Array.from({ length: numArrows }, (_, idx) => {
+            const val = rawArrows[idx];
+            return val !== undefined && val !== null && val !== "" ? val : "-";
+          });
           rambahanData.push({
             nomor: num,
-            arrows: Array(numArrows).fill("-"),
-            totalRambahan: "-",
+            arrows,
+            totalRambahan: rec ? rec.total : "-",
           });
         }
 
+        const hasRank = Boolean(r && (r.totalSkor !== null && r.totalSkor !== undefined));
+        const rankDisplay = hasRank 
+          ? (r!.needsShootoff ? "SO" : r!.rank ? r!.rank.toString() : "-") 
+          : "-";
+
+        const globalNoUrut = globalOrderMap.get(pc.participantId) || idx + 1;
+
         return {
+          participantId: pc.participantId,
+          noUrut: globalNoUrut,
+          originalIndex: globalNoUrut,
           gelombang: gel,
           bantalan: ban,
           gbt,
           nama: p?.name || "-",
           kontingen: p?.kontingen || "-",
-          totalSkor: "-",
-          rank: "-",
+          totalSkor: hasRank ? r!.totalSkor : "-",
+          rank: rankDisplay,
+          numericRank: hasRank && r!.rank ? r!.rank : 999999,
+          numericSkor: hasRank ? (r!.totalSkor || 0) : -1,
           rambahanData,
         };
       });
+
+      // 2. Sortir: Yang punya rank / skor paling tinggi di atas, yang belum dinilai di bawah
+      list.sort((a, b) => {
+        if (a.numericRank !== b.numericRank) {
+          return a.numericRank - b.numericRank;
+        }
+        if (a.numericSkor !== b.numericSkor) {
+          return b.numericSkor - a.numericSkor;
+        }
+        return a.nama.localeCompare(b.nama);
+      });
+
+      return list;
     };
 
     const isU9 = (category.slug || "").toLowerCase().includes("u9") || (category.name || "").toLowerCase().includes("u9");
@@ -1026,7 +1051,7 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       };
     }
 
-    return c.json({
+    const responseData = {
       success: true,
       category: {
         id: category.id,
@@ -1058,7 +1083,12 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       parsedPesertaData,
       parsedEliminasiData,
       parsedAduanData: effectiveShowAduan ? parsedAduanData : null,
-    });
+    };
+
+    // Simpan ke Cache In-Memory
+    viewerCache.set(slugKey, { data: responseData, timestamp: Date.now() });
+
+    return c.json(responseData);
   } catch (error: any) {
     console.error("❌ [Scores Viewer Error]:", error);
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);

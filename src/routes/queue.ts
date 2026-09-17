@@ -24,6 +24,8 @@ const EVENT_SLUG = "indonesia-horsebow-competition-2026";
 const uploadSchema = z.object({
   pin: z.string().optional(),
   runnerName: z.string().default("Runner"),
+  runnerRole: z.string().optional(), // 'runner_admin' | 'runner'
+  targetRambahan: z.coerce.number().optional(), // Rambahan khusus yang dikoreksi admin
   idPeserta: z.string().min(1, "ID Peserta wajib diisi"),
   namaPeserta: z.string().default("Peserta"),
   kategori: z.string().min(1, "Kategori wajib diisi"),
@@ -36,23 +38,27 @@ const uploadSchema = z.object({
 });
 
 // Helper Verifikasi Akses Runner (Bisa via Bearer JWT atau via PIN langsung)
-async function verifyRunnerAccess(c: any, pin?: string): Promise<{ authorized: boolean; runnerName: string }> {
+async function verifyRunnerAccess(c: any, pin?: string): Promise<{ authorized: boolean; runnerName: string; isRunnerAdmin: boolean }> {
   // 1. Cek Bearer Token
   const authHeader = c.req.header("Authorization");
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const token = authHeader.substring(7);
     const user = verifyAccessToken(token);
-    if (user && (user.role === "runner" || user.role === "master" || user.role === "admin")) {
-      return { authorized: true, runnerName: user.name };
+    if (user && (user.role === "runner" || user.role === "master" || user.role === "admin" || user.role === "runner_admin")) {
+      const isRunnerAdmin = user.role === "runner_admin" || user.role === "admin" || user.role === "master";
+      return { authorized: true, runnerName: user.name, isRunnerAdmin };
     }
   }
 
   // 2. Cek PIN
-  if (!pin) return { authorized: false, runnerName: "" };
+  if (!pin) return { authorized: false, runnerName: "", isRunnerAdmin: false };
 
   const MASTER_PIN = process.env.MASTER_PIN || "082026";
-  if (pin === MASTER_PIN || pin === process.env.PIN_RUNNER || pin === "123123") {
-    return { authorized: true, runnerName: "Petugas Runner" };
+  if (pin === MASTER_PIN || pin === "123123") {
+    return { authorized: true, runnerName: "Runner Admin (Koreksi)", isRunnerAdmin: true };
+  }
+  if (pin === process.env.PIN_RUNNER) {
+    return { authorized: true, runnerName: "Petugas Runner", isRunnerAdmin: false };
   }
 
   // Cari di database panitia
@@ -61,13 +67,16 @@ async function verifyRunnerAccess(c: any, pin?: string): Promise<{ authorized: b
   });
 
   for (const p of panitiaList) {
-    if (p.role === "runner" || p.role === "master" || p.role === "admin") {
+    if (p.role === "runner" || p.role === "runner_admin" || p.role === "master" || p.role === "admin") {
       const isMatch = await bcrypt.compare(pin, p.pinHash);
-      if (isMatch) return { authorized: true, runnerName: p.name };
+      if (isMatch) {
+        const isRunnerAdmin = p.role === "runner_admin" || p.role === "admin" || p.role === "master";
+        return { authorized: true, runnerName: p.name, isRunnerAdmin };
+      }
     }
   }
 
-  return { authorized: false, runnerName: "" };
+  return { authorized: false, runnerName: "", isRunnerAdmin: false };
 }
 
 // 1. POST /queue/upload (Runner Upload Scorecard)
@@ -90,7 +99,10 @@ queueRouter.post("/upload", async (c) => {
     if (!authCheck.authorized) {
       return c.json({ success: false, message: "Akses ditolak: PIN Runner tidak valid" }, 401);
     }
-    const finalRunnerName = data.runnerName || authCheck.runnerName || "Runner";
+    let finalRunnerName = data.runnerName || authCheck.runnerName || "Runner";
+    if (authCheck.isRunnerAdmin && !finalRunnerName.toLowerCase().includes("admin") && !finalRunnerName.toLowerCase().includes("koreksi")) {
+      finalRunnerName = `${finalRunnerName} (Admin Runner)`;
+    }
 
     // Cari Event & Kategori
     const event = await db.query.events.findFirst({
@@ -260,6 +272,8 @@ queueRouter.get("/", async (c) => {
             : (item.localPhotoPath.startsWith("/") ? item.localPhotoPath : `/${item.localPhotoPath}`))
         : (item.photoUrl || "");
 
+      const isRunnerAdmin = (item.runnerName || "").toLowerCase().includes("admin") || (item.runnerName || "").toLowerCase().includes("koreksi");
+
       return {
         id: item.id,
         queueId: item.id,
@@ -280,6 +294,8 @@ queueRouter.get("/", async (c) => {
           minute: "2-digit",
         }),
         "Total Rambahan": item.totalRambahan || 0,
+        "IsRunnerAdmin": isRunnerAdmin,
+        "RunnerRole": isRunnerAdmin ? "runner_admin" : "runner",
 
         // 2. Format Modern camelCase
         participantId: item.participantId,
@@ -291,6 +307,8 @@ queueRouter.get("/", async (c) => {
         arrowCount: item.arrowCount,
         photoUrl: photoFullUrl,
         runnerName: item.runnerName,
+        isRunnerAdmin,
+        runnerRole: isRunnerAdmin ? "runner_admin" : "runner",
         dataEntryName: item.dataEntryName,
         status: item.status,
         scores: item.scores,

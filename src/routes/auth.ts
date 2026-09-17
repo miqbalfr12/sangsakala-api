@@ -104,7 +104,10 @@ const handleLogin = async (c: any) => {
   if (role) {
     const reqRole = role.toLowerCase().trim();
     const userRole = matchedUser.role.toLowerCase().trim();
-    if (userRole !== "master" && userRole !== "admin" && userRole !== reqRole) {
+    const isMasterOrAdmin = userRole === "master" || userRole === "admin" || userRole === "runner_admin";
+    const isRunnerReq = reqRole === "runner" && (userRole === "runner" || isMasterOrAdmin);
+
+    if (!isMasterOrAdmin && !isRunnerReq && userRole !== reqRole) {
       return c.json(
         {
           success: false,

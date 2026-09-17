@@ -2926,7 +2926,7 @@ adminRouter.post("/users", async (c) => {
     }
 
     const pinHash = await bcrypt.hash(pinStr, 10);
-    const validRoles = ["master", "admin", "runner", "data-entry", "absen", "validasi"];
+    const validRoles = ["master", "admin", "runner_admin", "runner", "data-entry", "absen", "validasi"];
     const normalizedRole = role.toLowerCase().trim();
     if (!validRoles.includes(normalizedRole)) {
       return c.json(
@@ -2999,7 +2999,7 @@ adminRouter.patch("/users/:id", async (c) => {
     const updateData: any = {};
     if (name !== undefined) updateData.name = name.trim();
     if (role !== undefined) {
-      const validRoles = ["master", "admin", "runner", "data-entry", "absen", "validasi"];
+      const validRoles = ["master", "admin", "runner_admin", "runner", "data-entry", "absen", "validasi"];
       const normalizedRole = role.toLowerCase().trim();
       if (!validRoles.includes(normalizedRole)) {
         return c.json(
