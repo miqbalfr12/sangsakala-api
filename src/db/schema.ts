@@ -166,6 +166,7 @@ export const participantCategories = pgTable("participant_categories", {
   bantalanAduan: integer("bantalan_aduan"),
   targetAduan: text("target_aduan"),
   gbtAduanLabel: text("gbt_aduan_label"),
+  juaraLabel: text("juara_label"),
 
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });

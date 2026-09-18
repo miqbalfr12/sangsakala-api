@@ -93,6 +93,7 @@ gbtKualifikasiRouter.get("/gbt/:categoryId", async (c) => {
         label: pc.gbtKualLabel || (isOfficial ? "OFFICIAL" : "1-1A"),
         isManual: pc.isGbtKualManual || false,
         hadir: pc.hadir,
+        juaraLabel: pc.juaraLabel || null,
       };
     });
 

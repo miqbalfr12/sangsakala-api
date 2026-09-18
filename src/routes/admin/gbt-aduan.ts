@@ -17,7 +17,7 @@ import {
 import { autoPackCategoryGBT, getNextPaymentSeq } from "../../lib/gbt";
 import { enqueueGasSync } from "../../workers/gas-sync.worker";
 import { verifyPanitiaAccess } from "../../lib/auth-helper";
-import { eq, and, desc, asc, sql, ilike, or, count } from "drizzle-orm";
+import { eq, and, desc, asc, sql, ilike, or, count, inArray } from "drizzle-orm";
 import Papa from "papaparse";
 import bcrypt from "bcryptjs";
 import { clearPinCache } from "../auth";
@@ -1389,3 +1389,78 @@ gbtAduanRouter.get("/gbt/preset/target-pdf", async (c) => {
 
   return c.json({ success: true, presets });
 });
+
+gbtAduanRouter.post('/aduan/release-juara/:categoryId', verifyPanitiaAccess('gbt'), async (c) => {
+  try {
+    const categoryId = c.req.param('categoryId');
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: 'Kategori tidak ditemukan' }, 404);
+    }
+
+    const matches = await db.query.aduanMatches.findMany({
+      where: and(
+        eq(aduanMatches.categoryId, category.id),
+        inArray(aduanMatches.roundKey, ['final', 'j3']),
+        eq(aduanMatches.status, 'DONE')
+      )
+    });
+
+    if (matches.length === 0) {
+      return c.json({ success: false, message: 'Belum ada pertandingan Final atau Perebutan Juara 3 yang selesai' }, 400);
+    }
+
+    const finalMatch = matches.find(m => m.roundKey === 'final');
+    const j3Match = matches.find(m => m.roundKey === 'j3');
+
+    let juara1Id = null;
+    let juara2Id = null;
+    let juara3Id = null;
+
+    if (finalMatch && finalMatch.winnerId) {
+      juara1Id = finalMatch.winnerId;
+      juara2Id = finalMatch.participantAId === finalMatch.winnerId ? finalMatch.participantBId : finalMatch.participantAId;
+    }
+
+    if (j3Match && j3Match.winnerId) {
+      juara3Id = j3Match.winnerId;
+    }
+
+    let updatedCount = 0;
+    const catName = category.name.toUpperCase();
+
+    if (juara1Id) {
+      await db.update(participantCategories)
+        .set({ juaraLabel: 'JUARA 1 ' + catName })
+        .where(and(eq(participantCategories.categoryId, category.id), eq(participantCategories.participantId, juara1Id)));
+      updatedCount++;
+    }
+    if (juara2Id) {
+      await db.update(participantCategories)
+        .set({ juaraLabel: 'JUARA 2 ' + catName })
+        .where(and(eq(participantCategories.categoryId, category.id), eq(participantCategories.participantId, juara2Id)));
+      updatedCount++;
+    }
+    if (juara3Id) {
+      await db.update(participantCategories)
+        .set({ juaraLabel: 'JUARA 3 ' + catName })
+        .where(and(eq(participantCategories.categoryId, category.id), eq(participantCategories.participantId, juara3Id)));
+      updatedCount++;
+    }
+
+    if (updatedCount === 0) {
+      return c.json({ success: false, message: 'Tidak ada pemenang yang bisa ditentukan dari pertandingan tersebut' }, 400);
+    }
+
+    return c.json({ success: true, message: 'Berhasil merilis ' + updatedCount + ' sertifikat juara!' });
+  } catch (error: any) {
+    console.error('Release juara error:', error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
