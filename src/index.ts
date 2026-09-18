@@ -11,7 +11,7 @@ import { paymentsRouter } from "./routes/payments";
 import { absenRouter } from "./routes/absen";
 import { adminRouter } from "./routes/admin";
 import { registerRouter } from "./routes/register";
-import "./workers/gas-sync.worker"; // Aktifkan BullMQ background worker
+// import "./workers/gas-sync.worker"; // Disabled GAS Sync worker
 
 const app = new Hono();
 
