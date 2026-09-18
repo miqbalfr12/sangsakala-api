@@ -143,6 +143,10 @@ shootoffRouter.post("/rankings/shootoff", async (c) => {
         detail: { categoryId, tahap, matchId, winnerId },
       });
 
+      // Trigger socket & cache clear
+      invalidateViewerCache(categoryId, "ADUAN");
+      notifyViewerRealtime(categoryId, "aduan");
+
       return c.json({
         success: true,
         message: "Hasil Shoot-Off Aduan berhasil disimpan.",
@@ -188,6 +192,10 @@ shootoffRouter.post("/rankings/shootoff", async (c) => {
         userName: "Admin",
         detail: { categoryId, tahap, itemsCount: items.length },
       });
+
+      // Trigger socket & cache clear
+      invalidateViewerCache(categoryId, tahap);
+      notifyViewerRealtime(categoryId, "ranking");
 
       return c.json({
         success: true,
