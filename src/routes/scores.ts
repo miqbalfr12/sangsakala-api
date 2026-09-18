@@ -17,7 +17,7 @@ import { calculateRambahanScores } from "../lib/scoring";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyAccessToken } from "../lib/jwt";
 import bcrypt from "bcryptjs";
-import { eq, and, sql, desc, asc } from "drizzle-orm";
+import { eq, and, sql, desc, asc, or } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../lib/categoryOrder";
 
 export const scoresRouter = new Hono();
@@ -132,7 +132,16 @@ scoresRouter.post("/input", async (c) => {
 
     // Tentukan Tahap (KUALIFIKASI / ELIMINASI / ADUAN)
     const upperTahap = data.tahapan.toUpperCase();
-    const tahap = upperTahap.includes("ADUAN") ? "ADUAN" : upperTahap.includes("ELIM") ? "ELIMINASI" : "KUALIFIKASI";
+    let tahap = upperTahap.includes("ADUAN") ? "ADUAN" : upperTahap.includes("ELIM") ? "ELIMINASI" : "KUALIFIKASI";
+    let aduanRoundName = "";
+
+    if (tahap === "ADUAN") {
+      const matchRound = data.tahapan.match(/aduan\s*-\s*([^-\]+)/i);
+      if (matchRound && matchRound[1]) {
+        aduanRoundName = matchRound[1].trim();
+        tahap = `ADUAN - ${aduanRoundName}`;
+      }
+    }
 
     // 1. Simpan ke Tabel score_records (Gantikan skor lama jika ini adalah koreksi/input ulang rambahan)
     await db
@@ -221,8 +230,41 @@ scoresRouter.post("/input", async (c) => {
       }
     }
 
-    // 3. Update / Recalculate Klasemen (Rankings) untuk Kategori Ini
-    await updateCategoryRankings(event.id, category.id, tahap, category.quotaEliminasi || 32);
+    // 3. Update / Recalculate Klasemen (Rankings) atau Aduan Matches
+    if (aduanRoundName) {
+      // Find the aduan match for this participant in this round
+      const activeMatch = await db.query.aduanMatches.findFirst({
+        where: and(
+          eq(aduanMatches.categoryId, category.id),
+          eq(aduanMatches.round, aduanRoundName),
+          or(
+            eq(aduanMatches.participantAId, participant.id),
+            eq(aduanMatches.participantBId, participant.id)
+          )
+        ),
+      });
+
+      if (activeMatch) {
+        // Calculate total score for this participant in this round from scoreRecords
+        const agg = await db.select({ total: sql<number>`SUM(${scoreRecords.total})::int` })
+          .from(scoreRecords)
+          .where(and(
+             eq(scoreRecords.participantId, participant.id),
+             eq(scoreRecords.categoryId, category.id),
+             eq(scoreRecords.tahap, tahap)
+          ));
+        const newTotal = agg[0]?.total || 0;
+
+        // Update scoreA or scoreB
+        if (activeMatch.participantAId === participant.id) {
+          await db.update(aduanMatches).set({ scoreA: newTotal }).where(eq(aduanMatches.id, activeMatch.id));
+        } else {
+          await db.update(aduanMatches).set({ scoreB: newTotal }).where(eq(aduanMatches.id, activeMatch.id));
+        }
+      }
+    } else {
+      await updateCategoryRankings(event.id, category.id, tahap, category.quotaEliminasi || 32);
+    }
 
     // 🚀 Invalidate Cache In-Memory API secara instan saat data entry/runner memasukkan skor baru
     invalidateViewerCache(category.slug);
@@ -892,10 +934,11 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       const numRambahanAduan = category.rambahanAduan || 2;
       const numArrowsAduan = category.arrowAduan || 6;
 
-      const buildAduanDetails = (participantId: string | null, shootoffScore: string | null) => {
+      const buildAduanDetails = (participantId: string | null, shootoffScore: string | null, roundName: string) => {
         const details: Array<{ header: string; value: string }> = [];
+        const tahapKey = `ADUAN - ${roundName.toUpperCase()}`;
         for (let r = 1; r <= numRambahanAduan; r++) {
-          const rec = participantId ? scoreRecordMap.get(`${participantId}-ADUAN-${r}`) : null;
+          const rec = participantId ? scoreRecordMap.get(`${participantId}-${tahapKey}-${r}`) : null;
           const rawArrows = rec?.scores || [];
           for (let a = 0; a < numArrowsAduan; a++) {
             const arrowVal = rawArrows[a];
@@ -963,7 +1006,7 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
               name: pA ? pA.name : "",
               kontingen: pA ? pA.kontingen || "-" : "-",
               totalScore: m.scoreA !== null && m.scoreA !== undefined ? m.scoreA.toString() : (pA ? "0" : "-"),
-              details: buildAduanDetails(m.participantAId, m.shootoffScoreA),
+              details: buildAduanDetails(m.participantAId, m.shootoffScoreA, m.round),
               isWinner: Boolean(m.winnerId && m.winnerId === m.participantAId),
             },
             {
@@ -971,7 +1014,7 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
               name: pB ? pB.name : "",
               kontingen: pB ? pB.kontingen || "-" : "-",
               totalScore: m.scoreB !== null && m.scoreB !== undefined ? m.scoreB.toString() : (pB ? "0" : "-"),
-              details: buildAduanDetails(m.participantBId, m.shootoffScoreB),
+              details: buildAduanDetails(m.participantBId, m.shootoffScoreB, m.round),
               isWinner: Boolean(m.winnerId && m.winnerId === m.participantBId),
             },
           ],
