@@ -1390,7 +1390,7 @@ gbtAduanRouter.get("/gbt/preset/target-pdf", async (c) => {
   return c.json({ success: true, presets });
 });
 
-gbtAduanRouter.post('/aduan/release-juara/:categoryId', verifyPanitiaAccess('gbt'), async (c) => {
+gbtAduanRouter.post('/aduan/release-juara/:categoryId', async (c) => {
   try {
     const categoryId = c.req.param('categoryId');
     const category = await db.query.eventCategories.findFirst({
