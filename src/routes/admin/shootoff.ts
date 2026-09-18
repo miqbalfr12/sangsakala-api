@@ -108,92 +108,92 @@ shootoffRouter.post("/rankings/shootoff", async (c) => {
     const {
       categoryId,
       tahap = "KUALIFIKASI",
-      participantAId,
-      participantBId,
-      scoreA,
-      scoreB,
-      closestToCenter, // "A" | "B" | null
-      winnerId,
+      items, // untuk KUALIFIKASI / ELIMINASI
+      matchId, // untuk ADUAN
+      shootoffScoreA, // untuk ADUAN
+      shootoffScoreB, // untuk ADUAN
+      shootoffClosest, // untuk ADUAN
+      winnerId, // untuk ADUAN
       notes = "",
     } = body;
 
-    if (!categoryId || !participantAId || !participantBId || !winnerId) {
-      return c.json({ success: false, message: "Parameter tidak lengkap" }, 400);
+    if (!categoryId) {
+      return c.json({ success: false, message: "Parameter tidak lengkap (categoryId wajib)" }, 400);
     }
 
-    // Ambil ranking kedua peserta
-    const rA = await db.query.rankings.findFirst({
-      where: and(
-        eq(rankings.categoryId, categoryId),
-        eq(rankings.tahap, tahap),
-        eq(rankings.participantId, participantAId)
-      ),
-    });
+    if (tahap === "ADUAN") {
+      if (!matchId || !winnerId) {
+        return c.json({ success: false, message: "Parameter tidak lengkap untuk Aduan" }, 400);
+      }
 
-    const rB = await db.query.rankings.findFirst({
-      where: and(
-        eq(rankings.categoryId, categoryId),
-        eq(rankings.tahap, tahap),
-        eq(rankings.participantId, participantBId)
-      ),
-    });
+      await db
+        .update(aduanMatches)
+        .set({
+          shootoffScoreA: String(shootoffScoreA || ""),
+          shootoffScoreB: String(shootoffScoreB || ""),
+          shootoffClosest: shootoffClosest || null,
+          winnerId,
+          status: "DONE",
+        })
+        .where(eq(aduanMatches.id, matchId));
 
-    if (!rA || !rB) {
-      return c.json({ success: false, message: "Data ranking peserta tidak ditemukan" }, 404);
+      await db.insert(activityLogs).values({
+        action: "record_shootoff",
+        userName: "Admin",
+        detail: { categoryId, tahap, matchId, winnerId },
+      });
+
+      return c.json({
+        success: true,
+        message: "Hasil Shoot-Off Aduan berhasil disimpan.",
+      });
+    } else {
+      // KUALIFIKASI / ELIMINASI
+      if (!items || !Array.isArray(items) || items.length === 0) {
+        return c.json({ success: false, message: "Parameter tidak lengkap (items array kosong)" }, 400);
+      }
+
+      for (const item of items) {
+        const pId = item.participantId;
+        const newRank = item.rank;
+        const score = item.score || "";
+        const isClosest = item.isClosest || false;
+
+        const rankRec = await db.query.rankings.findFirst({
+          where: and(
+            eq(rankings.categoryId, categoryId),
+            eq(rankings.tahap, tahap),
+            eq(rankings.participantId, pId)
+          ),
+        });
+
+        if (rankRec) {
+          await db
+            .update(rankings)
+            .set({
+              rank: newRank,
+              shootoffScore: String(score),
+              shootoffClosest: isClosest,
+              shootoffNotes: notes,
+              isShootoffDone: true,
+              isShootoffWinner: false,
+              needsShootoff: false,
+            })
+            .where(eq(rankings.id, rankRec.id));
+        }
+      }
+
+      await db.insert(activityLogs).values({
+        action: "record_shootoff",
+        userName: "Admin",
+        detail: { categoryId, tahap, itemsCount: items.length },
+      });
+
+      return c.json({
+        success: true,
+        message: "Hasil Shoot-Off berhasil disimpan. Posisi ranking definitif telah diperbarui.",
+      });
     }
-
-    const minRank = Math.min(rA.rank, rB.rank);
-    const maxRank = Math.max(rA.rank, rB.rank);
-
-    const isAWinner = winnerId === participantAId;
-
-    // Update Peserta A
-    await db
-      .update(rankings)
-      .set({
-        rank: isAWinner ? minRank : maxRank,
-        shootoffScore: String(scoreA || ""),
-        shootoffClosest: closestToCenter === "A",
-        shootoffNotes: notes,
-        isShootoffDone: true,
-        isShootoffWinner: isAWinner,
-        needsShootoff: false,
-      })
-      .where(eq(rankings.id, rA.id));
-
-    // Update Peserta B
-    await db
-      .update(rankings)
-      .set({
-        rank: !isAWinner ? minRank : maxRank,
-        shootoffScore: String(scoreB || ""),
-        shootoffClosest: closestToCenter === "B",
-        shootoffNotes: notes,
-        isShootoffDone: true,
-        isShootoffWinner: !isAWinner,
-        needsShootoff: false,
-      })
-      .where(eq(rankings.id, rB.id));
-
-    // Audit Log
-    await db.insert(activityLogs).values({
-      action: "record_shootoff",
-      userName: "Admin",
-      detail: {
-        categoryId,
-        tahap,
-        participantAId,
-        participantBId,
-        scoreA,
-        scoreB,
-        winnerId,
-      },
-    });
-
-    return c.json({
-      success: true,
-      message: "Hasil Shoot-Off berhasil disimpan. Posisi ranking definitif telah diperbarui.",
-    });
   } catch (error: any) {
     return c.json({ success: false, message: error.message }, 500);
   }
