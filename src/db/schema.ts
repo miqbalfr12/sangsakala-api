@@ -233,7 +233,7 @@ export const scoreRecords = pgTable("score_records", {
     .notNull(),
   tahap: text("tahap").notNull(), // KUALIFIKASI | ELIMINASI
   rambahanNumber: integer("rambahan_number").notNull(),
-  scores: integer("scores").array().notNull(), // [10, 9, 8, 7, 6, 0] (X=10, M=0)
+  scores: text("scores").array().notNull(), // ["10", "9", "8", "7", "6", "M", "+"]
   total: integer("total").notNull(),
   jml5: integer("jml5").default(0),
   jml6: integer("jml6").default(0),
