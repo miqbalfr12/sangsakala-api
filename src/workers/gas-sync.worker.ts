@@ -30,34 +30,13 @@ export const gasSyncQueue: Queue<GasSyncJobData> | null = !isRedisDisabled
   : null;
 
 export async function enqueueGasSync(action: string, payload: GasPayload): Promise<string> {
-  if (isRedisDisabled || process.env.DISABLE_GAS === "true" || process.env.SCORE_VIEWER_GAS_URL === "disabled") {
-    console.log(`🔇 [GAS-SYNC-ISOLATED] Sync "${action}" dilewati (mode isolasi lokal aktif)`);
-    return "local-isolated-log-id";
-  }
-
-  // Catat di database terlebih dahulu (Status PENDING)
-  const [logRecord] = await db
-    .insert(gasSyncLog)
-    .values({
-      action,
-      payload,
-      status: "PENDING",
-    })
-    .returning();
-
-  // Masukkan ke antrean BullMQ jika antrean aktif
-  if (gasSyncQueue) {
-    await gasSyncQueue.add(action, {
-      logId: logRecord.id,
-      action,
-      payload,
-    });
-  }
-
-  return logRecord.id;
+  // DISABLE GAS SYNC PERMANENTLY
+  console.log(`🔇 [GAS-SYNC-ISOLATED] Sync "${action}" dilewati (mode isolasi lokal aktif)`);
+  return "local-isolated-log-id";
 }
 
-// 3. Worker Background Processor (hanya jika Redis aktif)
+
+
 export const gasSyncWorker: Worker<GasSyncJobData> | null = !isRedisDisabled
   ? new Worker<GasSyncJobData>(
       QUEUE_NAME,
