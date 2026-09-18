@@ -60,13 +60,17 @@ gbtKualifikasiRouter.get("/gbt/:categoryId", async (c) => {
 
     const isOfficial = Boolean(category.isOfficial) || category.slug === "official" || category.name.toLowerCase().includes("official");
 
-    // Ambil peserta lunas di kategori ini
-    const pCats = await db.query.participantCategories.findMany({
+    const tahap = (c.req.query("tahap") || "KUALIFIKASI").toUpperCase();
+
+    let pCats = await db.query.participantCategories.findMany({
       where: and(
         eq(participantCategories.categoryId, category.id),
-        eq(participantCategories.paymentStatus, "LUNAS")
+        eq(participantCategories.paymentStatus, "LUNAS"),
+        tahap === "ELIMINASI" ? eq(participantCategories.isPassEliminasi, true) : undefined
       ),
-      orderBy: [asc(participantCategories.gelombangKual), asc(participantCategories.bantalanKual), asc(participantCategories.targetKual)],
+      orderBy: tahap === "ELIMINASI"
+        ? [asc(participantCategories.gelombangElim), asc(participantCategories.bantalanElim), asc(participantCategories.targetElim)]
+        : [asc(participantCategories.gelombangKual), asc(participantCategories.bantalanKual), asc(participantCategories.targetKual)],
     });
 
     const allParts = await db.query.participants.findMany();
@@ -77,6 +81,21 @@ gbtKualifikasiRouter.get("/gbt/:categoryId", async (c) => {
 
     const slots = pCats.map((pc) => {
       const p = partMap.get(pc.participantId);
+      
+      let gelombang = pc.gelombangKual || 1;
+      let bantalan = pc.bantalanKual || 1;
+      let target = pc.targetKual || "A";
+      let label = pc.gbtKualLabel || (isOfficial ? "OFFICIAL" : "1-1A");
+      let isManual = pc.isGbtKualManual || false;
+
+      if (tahap === "ELIMINASI") {
+        gelombang = pc.gelombangElim || 1;
+        bantalan = pc.bantalanElim || 1;
+        target = pc.targetElim || "A";
+        label = pc.gbtElimLabel || `${gelombang}-${bantalan}${target}`;
+        isManual = pc.isGbtElimManual || false;
+      }
+
       return {
         pCatId: pc.id,
         participantId: pc.participantId,
@@ -87,11 +106,11 @@ gbtKualifikasiRouter.get("/gbt/:categoryId", async (c) => {
         asalSekolah: p?.asalSekolah || "-",
         provinsi: p?.provinsi || "-",
         kabupatenKota: p?.kabupatenKota || "-",
-        gelombang: pc.gelombangKual || 1,
-        bantalan: pc.bantalanKual || 1,
-        target: pc.targetKual || "A",
-        label: pc.gbtKualLabel || (isOfficial ? "OFFICIAL" : "1-1A"),
-        isManual: pc.isGbtKualManual || false,
+        gelombang,
+        bantalan,
+        target,
+        label,
+        isManual,
         hadir: pc.hadir,
         juaraLabel: pc.juaraLabel || null,
       };
