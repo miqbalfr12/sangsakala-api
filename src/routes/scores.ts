@@ -136,7 +136,7 @@ scoresRouter.post("/input", async (c) => {
     let aduanRoundName = "";
 
     if (tahap === "ADUAN") {
-      const matchRound = data.tahapan.match(/aduan\s*-\s*([^-\]+)/i);
+      const matchRound = data.tahapan.match(/aduan\s*-\s*([^-]+)/i);
       if (matchRound && matchRound[1]) {
         aduanRoundName = matchRound[1].trim();
         tahap = `ADUAN - ${aduanRoundName}`;
