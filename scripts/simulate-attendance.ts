@@ -3,7 +3,7 @@ import { eventCategories, participantCategories, participants } from "../src/db/
 import { eq, inArray } from "drizzle-orm";
 
 async function main() {
-  console.log("🏹 Memulai simulasi kehadiran (90% Hadir, 10% Tidak Hadir per Kategori)...");
+  console.log("🏹 Memulai simulasi kehadiran (75% Hadir, 25% Tidak Hadir per Kategori)...");
 
   const categories = await db.query.eventCategories.findMany();
 
@@ -14,8 +14,8 @@ async function main() {
   console.log(
     "| Kategori".padEnd(25) +
       "| Total".padEnd(9) +
-      "| Hadir".padEnd(9) +
-      "| Tidak Hadir".padEnd(14) +
+      "| Hadir (75%)".padEnd(14) +
+      "| Belum Hadir".padEnd(14) +
       "|"
   );
   console.log("------------------------------------------------------------------");
@@ -35,15 +35,15 @@ async function main() {
     const total = pcRecords.length;
     if (total === 0) continue;
 
-    // Hitung 10% tidak hadir (minimal 1 orang jika ada peserta)
-    const absentCount = Math.max(1, Math.round(total * 0.1));
-    const presentCount = total - absentCount;
+    // Hitung 75% hadir
+    const presentCount = Math.round(total * 0.75);
+    const absentCount = total - presentCount;
 
     // Shuffle acak
     const shuffled = [...pcRecords].sort(() => Math.random() - 0.5);
 
-    const absentList = shuffled.slice(0, absentCount);
-    const presentList = shuffled.slice(absentCount);
+    const presentList = shuffled.slice(0, presentCount);
+    const absentList = shuffled.slice(presentCount);
 
     const absentIds = absentList.map((p) => p.pcId);
     const presentIds = presentList.map((p) => p.pcId);
