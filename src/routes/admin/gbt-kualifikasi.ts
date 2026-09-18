@@ -647,3 +647,60 @@ gbtKualifikasiRouter.post("/gbt/autopack/:categoryId", async (c) => {
     return c.json({ success: false, message: error.message }, 500);
   }
 });
+
+// 7. POST /admin/gbt/release-juara-kualifikasi/:categoryId
+// Khusus untuk U9 (Direct dari Kualifikasi)
+gbtKualifikasiRouter.post("/gbt/release-juara-kualifikasi/:categoryId", async (c) => {
+  try {
+    const categoryId = c.req.param("categoryId");
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
+    }
+
+    const ranks = await db.query.rankings.findMany({
+      where: and(
+        eq(rankings.categoryId, category.id),
+        eq(rankings.tahap, "KUALIFIKASI")
+      ),
+      orderBy: [asc(rankings.rank)],
+    });
+
+    if (ranks.length === 0) {
+      return c.json({ success: false, message: "Belum ada ranking kualifikasi" }, 400);
+    }
+
+    const catName = category.name.toUpperCase();
+    let updatedCount = 0;
+
+    for (const r of ranks) {
+      let label = "";
+      if (r.rank === 1) label = "JUARA 1 " + catName;
+      else if (r.rank === 2) label = "JUARA 2 " + catName;
+      else if (r.rank === 3) label = "JUARA 3 " + catName;
+      else label = `PERINGKAT ${r.rank} ${catName}`;
+
+      await db.update(participantCategories)
+        .set({ juaraLabel: label })
+        .where(
+          and(
+            eq(participantCategories.categoryId, category.id),
+            eq(participantCategories.participantId, r.participantId)
+          )
+        );
+      updatedCount++;
+    }
+
+    return c.json({
+      success: true,
+      message: `Berhasil menetapkan label juara Kualifikasi untuk ${updatedCount} peserta.`,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
