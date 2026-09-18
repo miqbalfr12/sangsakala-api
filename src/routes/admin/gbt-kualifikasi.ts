@@ -696,6 +696,8 @@ gbtKualifikasiRouter.post("/gbt/release-juara-kualifikasi/:categoryId", async (c
       updatedCount++;
     }
 
+    notifyViewerRealtime(category.slug);
+
     return c.json({
       success: true,
       message: `Berhasil menetapkan label juara Kualifikasi untuk ${updatedCount} peserta.`,

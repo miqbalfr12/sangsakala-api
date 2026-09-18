@@ -121,6 +121,11 @@ shootoffRouter.post("/rankings/shootoff", async (c) => {
       return c.json({ success: false, message: "Parameter tidak lengkap (categoryId wajib)" }, 400);
     }
 
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId) ? eq(eventCategories.id, categoryId) : eq(eventCategories.slug, categoryId),
+    });
+    const slug = category?.slug || categoryId;
+
     if (tahap === "ADUAN") {
       if (!matchId || !winnerId) {
         return c.json({ success: false, message: "Parameter tidak lengkap untuk Aduan" }, 400);
@@ -144,8 +149,7 @@ shootoffRouter.post("/rankings/shootoff", async (c) => {
       });
 
       // Trigger socket & cache clear
-      invalidateViewerCache(categoryId, "ADUAN");
-      notifyViewerRealtime(categoryId, "aduan");
+      notifyViewerRealtime(slug);
 
       return c.json({
         success: true,
@@ -194,8 +198,7 @@ shootoffRouter.post("/rankings/shootoff", async (c) => {
       });
 
       // Trigger socket & cache clear
-      invalidateViewerCache(categoryId, tahap);
-      notifyViewerRealtime(categoryId, "ranking");
+      notifyViewerRealtime(slug);
 
       return c.json({
         success: true,

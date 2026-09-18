@@ -571,6 +571,8 @@ gbtEliminasiRouter.post("/gbt/eliminasi/publish", async (c) => {
       },
     });
 
+    notifyViewerRealtime(category.slug);
+
     return c.json({
       success: true,
       message: `Formasi G-BT Eliminasi kategori "${category.name}" berhasil dibuka dan dirilis resmi! (${targetParticipants.length} atlet lolos).`,
@@ -603,6 +605,8 @@ gbtEliminasiRouter.post("/gbt/eliminasi/lock", async (c) => {
         showEliminasi: false,
       })
       .where(eq(eventCategories.id, category.id));
+
+    notifyViewerRealtime(category.slug);
 
     return c.json({
       success: true,
