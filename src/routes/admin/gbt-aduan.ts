@@ -73,7 +73,7 @@ interface AduanRoundPlan {
   matches: AduanMatchPlan[];
 }
 
-function buildAduanRoundsPlan(
+export function buildAduanRoundsPlan(
   quotaAduan: number,
   defaultGelombang: number,
   defaultStartBantalan: number,

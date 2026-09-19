@@ -50,13 +50,76 @@ shootoffRouter.get("/rankings/shootoffs/:categoryId", async (c) => {
     const categoryId = c.req.param("categoryId");
     const tahap = c.req.query("tahap") || "KUALIFIKASI";
 
+    const allParts = await db.query.participants.findMany();
+    const partMap = new Map(allParts.map((p) => [p.id, p]));
+
+    if (tahap === "ADUAN") {
+      const category = await db.query.eventCategories.findFirst({
+        where: isUUID(categoryId) ? eq(eventCategories.id, categoryId) : eq(eventCategories.slug, categoryId),
+      });
+      const actualCatId = category ? category.id : categoryId;
+      const roundFilter = c.req.query("round") || "";
+      const allMatches = await db.query.aduanMatches.findMany({
+        where: eq(aduanMatches.categoryId, actualCatId),
+        orderBy: [asc(aduanMatches.matchNumber)],
+      });
+
+      let filtered = allMatches;
+      if (roundFilter) {
+        const roundLower = roundFilter.toLowerCase();
+        filtered = allMatches.filter((m) => {
+          const mRound = (m.round || "").toLowerCase();
+          if (roundLower === "r16") return mRound.includes("1/8") || mRound.includes("16");
+          if (roundLower === "r8") return mRound.includes("perempat") || mRound.includes("8 besar") || mRound.includes("quarter");
+          if (roundLower === "r4") return mRound.includes("semi");
+          if (roundLower === "final") return mRound.includes("final") || mRound.includes("juara");
+          return true;
+        });
+      }
+
+      const tiedMatches = filtered
+        .filter((m) => {
+          if (!m.participantAId || !m.participantBId) return false;
+          // Sudah pernah di-SO
+          if (m.shootoffScoreA || m.shootoffScoreB) return true;
+          // Kondisi seri dari input score terbaru (otomatis jadi PENDING dengan skor seri)
+          if (m.scoreA !== null && m.scoreB !== null && m.scoreA === m.scoreB && !m.winnerId) return true;
+          return false;
+        })
+        .map((m) => {
+          const pA = m.participantAId ? partMap.get(m.participantAId) : null;
+          const pB = m.participantBId ? partMap.get(m.participantBId) : null;
+          return {
+            matchId: m.id,
+            matchNumber: m.matchNumber,
+            round: m.round,
+            bantalan: m.bantalan,
+            gelombang: m.gelombang,
+            participantA: pA ? { id: pA.id, name: pA.name, uniqueId: pA.uniqueId, kontingen: pA.kontingen } : null,
+            participantB: pB ? { id: pB.id, name: pB.name, uniqueId: pB.uniqueId, kontingen: pB.kontingen } : null,
+            scoreA: m.scoreA,
+            scoreB: m.scoreB,
+            shootoffScoreA: m.shootoffScoreA,
+            shootoffScoreB: m.shootoffScoreB,
+            shootoffClosest: m.shootoffClosest,
+            winnerId: m.winnerId,
+            status: m.status,
+          };
+        });
+
+      return c.json({
+        success: true,
+        tahap: "ADUAN",
+        tiedMatches,
+        totalTiedMatches: tiedMatches.length,
+      });
+    }
+
+    // Untuk KUALIFIKASI / ELIMINASI
     const catRankings = await db.query.rankings.findMany({
       where: and(eq(rankings.categoryId, categoryId), eq(rankings.tahap, tahap)),
       orderBy: [asc(rankings.rank)],
     });
-
-    const allParts = await db.query.participants.findMany();
-    const partMap = new Map(allParts.map((p) => [p.id, p]));
 
     // Kelompokkan atlet yang memiliki totalSkor, jmlPlus, jml6, jml5 identik
     const tiedGroups: any[] = [];

@@ -19,6 +19,7 @@ import { verifyAccessToken } from "../lib/jwt";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, desc, asc, or } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../lib/categoryOrder";
+import { buildAduanRoundsPlan } from "./admin/gbt-aduan";
 
 export const scoresRouter = new Hono();
 
@@ -255,12 +256,34 @@ scoresRouter.post("/input", async (c) => {
           ));
         const newTotal = agg[0]?.total || 0;
 
-        // Update scoreA or scoreB
+        let updateData: any = {};
+        let finalScoreA = activeMatch.scoreA ?? 0;
+        let finalScoreB = activeMatch.scoreB ?? 0;
+
         if (activeMatch.participantAId === participant.id) {
-          await db.update(aduanMatches).set({ scoreA: newTotal }).where(eq(aduanMatches.id, activeMatch.id));
+          updateData.scoreA = newTotal;
+          finalScoreA = newTotal;
         } else {
-          await db.update(aduanMatches).set({ scoreB: newTotal }).where(eq(aduanMatches.id, activeMatch.id));
+          updateData.scoreB = newTotal;
+          finalScoreB = newTotal;
         }
+
+        // --- Auto-advance Aduan winner fully reactively ---
+        if (activeMatch.participantAId && activeMatch.participantBId) {
+          if (finalScoreA > finalScoreB) {
+            updateData.winnerId = activeMatch.participantAId;
+            updateData.status = "DONE";
+          } else if (finalScoreB > finalScoreA) {
+            updateData.winnerId = activeMatch.participantBId;
+            updateData.status = "DONE";
+          } else {
+            // Tied (Seri), wait for more rambahan or shoot-off
+            updateData.winnerId = null;
+            updateData.status = "PENDING";
+          }
+        }
+
+        await db.update(aduanMatches).set(updateData).where(eq(aduanMatches.id, activeMatch.id));
       }
     } else {
       await updateCategoryRankings(event.id, category.id, tahap, category.quotaEliminasi || 32);
@@ -930,6 +953,14 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
 
       const baganSize = [4, 8, 16, 32].includes(quotaAduan) ? quotaAduan : 16;
       const round1Seeding = SEEDING_MAP[baganSize] || [];
+      
+      const virtualPlan = buildAduanRoundsPlan(quotaAduan, 1, 1, [], matches, category.aduanRoundsConfig);
+      const virtualMatchMap = new Map<number, any>();
+      for (const r of virtualPlan.rounds) {
+        for (const pm of r.matches) {
+          virtualMatchMap.set(pm.matchNumber, pm);
+        }
+      }
 
       const numRambahanAduan = category.rambahanAduan || 2;
       const numArrowsAduan = category.arrowAduan || 6;
@@ -960,8 +991,14 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       };
 
       for (const m of matches) {
-        const pA = m.participantAId ? partMap.get(m.participantAId) : null;
-        const pB = m.participantBId ? partMap.get(m.participantBId) : null;
+        const vMatch = virtualMatchMap.get(m.matchNumber);
+        
+        // pA from virtualMatch ALWAYS prefers database IF EXISTS, but dynamically falls back to previous winner!
+        const pA_id = vMatch?.participantA?.id || m.participantAId;
+        const pB_id = vMatch?.participantB?.id || m.participantBId;
+
+        const pA = pA_id ? partMap.get(pA_id) : null;
+        const pB = pB_id ? partMap.get(pB_id) : null;
 
         const rLower = (m.round || "").toLowerCase();
         const isJuara3 = rLower.includes("juara 3") || rLower.includes("bronze") || rLower.includes("j3");
@@ -998,12 +1035,14 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
                 : (pCatMap.get(m.participantBId)?.gbtAduanLabel || ""));
         }
 
+        const feeders = { fA: vMatch?.feederA, fB: vMatch?.feederB };
+
         const matchObj = {
           id: m.id,
           participants: [
             {
               label: gbtLabelA,
-              name: pA ? pA.name : "",
+              name: pA ? pA.name : (feeders?.fA || ""),
               kontingen: pA ? pA.kontingen || "-" : "-",
               totalScore: m.scoreA !== null && m.scoreA !== undefined ? m.scoreA.toString() : (pA ? "0" : "-"),
               details: buildAduanDetails(m.participantAId, m.shootoffScoreA, m.round),
@@ -1011,7 +1050,7 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
             },
             {
               label: gbtLabelB,
-              name: pB ? pB.name : "",
+              name: pB ? pB.name : (feeders?.fB || ""),
               kontingen: pB ? pB.kontingen || "-" : "-",
               totalScore: m.scoreB !== null && m.scoreB !== undefined ? m.scoreB.toString() : (pB ? "0" : "-"),
               details: buildAduanDetails(m.participantBId, m.shootoffScoreB, m.round),
