@@ -700,6 +700,7 @@ registerRouter.post("/dashboard-data", async (c) => {
           name: cat?.name || "Kategori",
           uniqueId: p.uniqueId || "",
           juaraLabel: pc.juaraLabel || null,
+            certificateNumber: pc.certificateNumber || null,
           isOfficial: cat?.isOfficial || false,
           gbt: gbtLabel,
           gelombang: pc.gelombangKual,

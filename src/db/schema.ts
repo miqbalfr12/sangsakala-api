@@ -143,6 +143,7 @@ export const participantCategories = pgTable("participant_categories", {
   isFreePass: boolean("is_free_pass").notNull().default(false),
   hadir: boolean("hadir").notNull().default(false),
   fotoAbsenUrl: text("foto_absen_url"),
+  certificateNumber: text("certificate_number"),
 
   // Posisi Lapangan (G-BT Kualifikasi)
   gelombangKual: integer("gelombang_kual"),

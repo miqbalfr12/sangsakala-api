@@ -40,6 +40,63 @@ import {
 
 export const gbtAduanRouter = new Hono();
 
+// ==========================================
+// 6. SYNC CERTIFICATE NUMBERS (ALL CATEGORIES)
+// ==========================================
+gbtAduanRouter.post("/gbt/aduan/sync-certificates", async (c) => {
+  try {
+    // Get all categories sorted by orderIndex
+    const categories = await db.query.eventCategories.findMany({
+      orderBy: (c, { asc }) => [asc(c.orderIndex)],
+    });
+
+    let currentOffset = 0;
+    
+    // Process each category
+    for (const cat of categories) {
+      const pCats = await db.query.participantCategories.findMany({
+        where: eq(participantCategories.categoryId, cat.id)
+      });
+      
+      if (pCats.length === 0) continue;
+
+      const parts = await db.query.participants.findMany({
+        where: inArray(participants.id, pCats.map(p => p.participantId))
+      });
+      const partMap = new Map(parts.map(p => [p.id, p]));
+      
+      // Sort pCats based on participant uniqueId
+      pCats.sort((a, b) => {
+        const pA = partMap.get(a.participantId);
+        const pB = partMap.get(b.participantId);
+        const idA = pA?.uniqueId || "";
+        const idB = pB?.uniqueId || "";
+        return idA.localeCompare(idB);
+      });
+
+      // Assign certificate numbers sequentially
+      for (const pCat of pCats) {
+        const p = partMap.get(pCat.participantId);
+        if (!p) continue;
+        
+        currentOffset++;
+        const seqNum = currentOffset.toString().padStart(3, "0");
+        const certNum = `${seqNum}/IHC/P-${p.uniqueId}/IX-2026`;
+        
+        await db.update(participantCategories)
+          .set({ certificateNumber: certNum })
+          .where(eq(participantCategories.id, pCat.id));
+      }
+    }
+
+    return c.json({ success: true, message: "Berhasil mensinkronisasi nomor sertifikat", totalSynced: currentOffset });
+  } catch (err: any) {
+    console.error("Gagal sinkronisasi sertifikat:", err);
+    return c.json({ success: false, message: "Terjadi kesalahan sistem" }, 500);
+  }
+});
+
+
 interface AduanMatchPlan {
   matchNumber: number;
   round: string;
