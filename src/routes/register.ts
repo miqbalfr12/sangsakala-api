@@ -304,9 +304,26 @@ registerRouter.post("/dashboard-data", async (c) => {
       ? or(eq(participants.id, id), eq(participants.uniqueId, id), eq(participants.orderId, id))
       : or(eq(participants.uniqueId, id), eq(participants.orderId, id));
 
-    const targetParts = await db.query.participants.findMany({
+    let targetParts = await db.query.participants.findMany({
       where: whereClause,
     });
+
+    if (targetParts.length === 0) {
+      const cleanCertId = id.toString().trim();
+      const pcMatch = await db.query.participantCategories.findFirst({
+        where: or(
+          eq(participantCategories.certificateNumber, cleanCertId),
+          ilike(participantCategories.certificateNumber, `${cleanCertId}/%`),
+          ilike(participantCategories.certificateNumber, `%/${cleanCertId}/%`),
+          ilike(participantCategories.certificateNumber, `%${cleanCertId}%`)
+        ),
+      });
+      if (pcMatch) {
+        targetParts = await db.query.participants.findMany({
+          where: eq(participants.id, pcMatch.participantId),
+        });
+      }
+    }
 
     if (targetParts.length === 0) {
       return c.json({ success: false, message: "Data tidak ditemukan." }, 404);
