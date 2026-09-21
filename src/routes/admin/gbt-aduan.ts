@@ -70,8 +70,28 @@ gbtAduanRouter.post("/gbt/aduan/update-juara", async (c) => {
 gbtAduanRouter.post("/gbt/aduan/sync-certificates", async (c) => {
   try {
     // Get all categories sorted by orderIndex
-    const categories = await db.query.eventCategories.findMany({
-      orderBy: (c, { asc }) => [asc(c.name)],
+    const categoriesRaw = await db.query.eventCategories.findMany();
+    const categories = categoriesRaw.sort((a, b) => {
+      const getAgeVal = (n) => {
+        const s = n.toLowerCase();
+        if (s.includes("u9")) return 1;
+        if (s.includes("u12")) return 2;
+        if (s.includes("u15")) return 3;
+        if (s.includes("u18") || s.includes("remaja")) return 4;
+        if (s.includes("dewasa") || s.includes("umum") || s.includes("50m")) return 5;
+        return 99;
+      };
+      const getGenderVal = (n) => {
+        const s = n.toLowerCase();
+        if (s.includes("putra") || s.includes("pa")) return 1;
+        if (s.includes("putri") || s.includes("pi")) return 2;
+        return 3;
+      };
+      const ageDiff = getAgeVal(a.name) - getAgeVal(b.name);
+      if (ageDiff !== 0) return ageDiff;
+      const genderDiff = getGenderVal(a.name) - getGenderVal(b.name);
+      if (genderDiff !== 0) return genderDiff;
+      return a.name.localeCompare(b.name);
     });
 
     let currentOffset = 0;

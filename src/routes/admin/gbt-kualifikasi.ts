@@ -112,6 +112,7 @@ gbtKualifikasiRouter.get("/gbt/:categoryId", async (c) => {
         label,
         isManual,
         hadir: pc.hadir,
+        certificateNumber: pc.certificateNumber || null,
         juaraLabel: pc.juaraLabel || null,
       };
     });
