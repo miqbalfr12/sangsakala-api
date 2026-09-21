@@ -71,7 +71,7 @@ gbtAduanRouter.post("/gbt/aduan/sync-certificates", async (c) => {
   try {
     // Get all categories sorted by orderIndex
     const categories = await db.query.eventCategories.findMany({
-      orderBy: (c, { asc }) => [asc(c.orderIndex)],
+      orderBy: (c, { asc }) => [asc(c.name)],
     });
 
     let currentOffset = 0;
