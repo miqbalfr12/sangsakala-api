@@ -41,6 +41,30 @@ import {
 export const gbtAduanRouter = new Hono();
 
 // ==========================================
+// 7. UPDATE JUARA LABEL (MANUAL EDIT)
+// ==========================================
+gbtAduanRouter.post("/gbt/aduan/update-juara", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { pCatId, juaraLabel } = body;
+    
+    if (!pCatId) {
+      return c.json({ success: false, message: "pCatId wajib diisi" }, 400);
+    }
+    
+    await db.update(participantCategories)
+      .set({ juaraLabel: juaraLabel || null })
+      .where(eq(participantCategories.id, pCatId));
+      
+    return c.json({ success: true, message: "Berhasil update juaraLabel" });
+  } catch (err: any) {
+    console.error("Gagal update juaraLabel:", err);
+    return c.json({ success: false, message: "Terjadi kesalahan sistem" }, 500);
+  }
+});
+
+
+// ==========================================
 // 6. SYNC CERTIFICATE NUMBERS (ALL CATEGORIES)
 // ==========================================
 gbtAduanRouter.post("/gbt/aduan/sync-certificates", async (c) => {
