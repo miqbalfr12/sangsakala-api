@@ -330,6 +330,8 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         gbt: pc.gbtKualLabel || "-",
         status: pc.paymentStatus || "PENDING",
         hadir: pc.hadir || false,
+        certificateNumber: pc.certificateNumber || "-",
+        juaraLabel: pc.juaraLabel || "-",
         kualifikasi: {
           total: pRanks?.kual?.totalSkor ?? null,
           jmlPlus: pRanks?.kual?.jmlPlus ?? null,
