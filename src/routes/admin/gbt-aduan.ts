@@ -125,7 +125,8 @@ gbtAduanRouter.post("/gbt/aduan/sync-certificates", async (c) => {
         
         currentOffset++;
         const seqNum = currentOffset.toString().padStart(3, "0");
-        const certNum = `${seqNum}/IHC/P-${p.uniqueId}/IX-2026`;
+        const cleanId = (p.uniqueId || "").startsWith("P-") ? p.uniqueId : `P-${p.uniqueId || ""}`;
+        const certNum = `${seqNum}/IHC/${cleanId}/IX-2026`;
         
         await db.update(participantCategories)
           .set({ certificateNumber: certNum })
