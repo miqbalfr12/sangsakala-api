@@ -697,15 +697,27 @@ gbtKualifikasiRouter.post("/gbt/release-juara-kualifikasi/:categoryId", async (c
       return c.json({ success: false, message: "Belum ada ranking kualifikasi" }, 400);
     }
 
-    const catName = category.name.toUpperCase();
+        const catName = category.name.toUpperCase();
     let updatedCount = 0;
+
+    const pCatsForLabel = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.categoryId, category.id)
+    });
+    const pCatMap = new Map(pCatsForLabel.map(p => [p.participantId, p]));
 
     for (const r of ranks) {
       let label = "";
-      if (r.rank === 1) label = "JUARA 1 " + catName;
-      else if (r.rank === 2) label = "JUARA 2 " + catName;
-      else if (r.rank === 3) label = "JUARA 3 " + catName;
-      else label = `PERINGKAT ${r.rank} ${catName}`;
+      const pc = pCatMap.get(r.participantId);
+      
+      // Skip memberikan label 'Juara/Peringkat' jika peserta absen atau total skor 0
+      if (!pc || !pc.hadir || r.totalSkor === 0) {
+        label = `PESERTA ${catName}`;
+      } else {
+        if (r.rank === 1) label = "JUARA 1 " + catName;
+        else if (r.rank === 2) label = "JUARA 2 " + catName;
+        else if (r.rank === 3) label = "JUARA 3 " + catName;
+        else label = `PERINGKAT ${r.rank} ${catName}`;
+      }
 
       await db.update(participantCategories)
         .set({ juaraLabel: label })
