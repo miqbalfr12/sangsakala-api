@@ -1390,7 +1390,32 @@ gbtAduanRouter.get("/gbt/preset/target-pdf", async (c) => {
   return c.json({ success: true, presets });
 });
 
-gbtAduanRouter.post('/aduan/release-juara/:categoryId', async (c) => {
+gbtAduanRouter.post('/gbt/aduan/clear-juara/:categoryId', async (c) => {
+  try {
+    const categoryId = c.req.param('categoryId');
+    const category = await db.query.eventCategories.findFirst({
+      where: isUUID(categoryId)
+        ? eq(eventCategories.id, categoryId)
+        : eq(eventCategories.slug, categoryId),
+    });
+
+    if (!category) {
+      return c.json({ success: false, message: 'Kategori tidak ditemukan' }, 404);
+    }
+
+    // Reset juaraLabel to null for all participants in this category
+    await db.update(participantCategories)
+      .set({ juaraLabel: null })
+      .where(eq(participantCategories.categoryId, category.id));
+
+    return c.json({ success: true, message: 'Status Juara berhasil dibersihkan' });
+  } catch (error) {
+    console.error('Error in clear-juara:', error);
+    return c.json({ success: false, message: 'Internal Server Error' }, 500);
+  }
+});
+
+gbtAduanRouter.post('/gbt/aduan/release-juara/:categoryId', async (c) => {
   try {
     const categoryId = c.req.param('categoryId');
     const category = await db.query.eventCategories.findFirst({
@@ -1406,7 +1431,7 @@ gbtAduanRouter.post('/aduan/release-juara/:categoryId', async (c) => {
     const matches = await db.query.aduanMatches.findMany({
       where: and(
         eq(aduanMatches.categoryId, category.id),
-        inArray(aduanMatches.roundKey, ['final', 'j3']),
+        inArray(aduanMatches.matchNumber, [15, 16]),
         eq(aduanMatches.status, 'DONE')
       )
     });
@@ -1415,8 +1440,8 @@ gbtAduanRouter.post('/aduan/release-juara/:categoryId', async (c) => {
       return c.json({ success: false, message: 'Belum ada pertandingan Final atau Perebutan Juara 3 yang selesai' }, 400);
     }
 
-    const finalMatch = matches.find(m => m.roundKey === 'final');
-    const j3Match = matches.find(m => m.roundKey === 'j3');
+    const finalMatch = matches.find(m => m.matchNumber === 16);
+    const j3Match = matches.find(m => m.matchNumber === 15);
 
     let juara1Id = null;
     let juara2Id = null;
@@ -1433,6 +1458,11 @@ gbtAduanRouter.post('/aduan/release-juara/:categoryId', async (c) => {
 
     let updatedCount = 0;
     const catName = category.name.toUpperCase();
+    
+    // Reset all juaraLabel for this category
+    await db.update(participantCategories)
+      .set({ juaraLabel: null })
+      .where(eq(participantCategories.categoryId, category.id));
 
     if (juara1Id) {
       await db.update(participantCategories)
@@ -1463,4 +1493,3 @@ gbtAduanRouter.post('/aduan/release-juara/:categoryId', async (c) => {
     return c.json({ success: false, message: error.message }, 500);
   }
 });
-

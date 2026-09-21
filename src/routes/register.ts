@@ -8,9 +8,10 @@ import {
   participantCategories,
   scoreRecords,
   rankings,
+  aduanMatches,
 } from "../db/schema";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
-import { eq, and, or, asc, inArray } from "drizzle-orm";
+import { eq, and, or, asc, inArray, ilike } from "drizzle-orm";
 
 export const registerRouter = new Hono();
 
@@ -341,6 +342,8 @@ registerRouter.post("/dashboard-data", async (c) => {
     // Ambil score records & rankings dari PostgreSQL untuk peserta-peserta ini
     let allScoreRecords: any[] = [];
     let allRankings: any[] = [];
+    let allAduanMatches: any[] = [];
+    let aduanPartMap = new Map();
     if (partIds.length > 0) {
       allScoreRecords = await db.query.scoreRecords.findMany({
         where: inArray(scoreRecords.participantId, partIds),
@@ -349,6 +352,28 @@ registerRouter.post("/dashboard-data", async (c) => {
       allRankings = await db.query.rankings.findMany({
         where: inArray(rankings.participantId, partIds),
       });
+      allAduanMatches = await db.query.aduanMatches.findMany({
+        where: or(inArray(aduanMatches.participantAId, partIds), inArray(aduanMatches.participantBId, partIds)),
+        orderBy: [asc(aduanMatches.matchNumber)]
+      });
+      
+      const matchPartIds = Array.from(new Set(allAduanMatches.flatMap(m => [m.participantAId, m.participantBId]).filter(Boolean)));
+      if (matchPartIds.length > 0) {
+        const matchParts = await db.query.participants.findMany({
+          where: inArray(participants.id, matchPartIds)
+        });
+        for (const mp of matchParts) {
+          aduanPartMap.set(mp.id, mp);
+        }
+        
+        const aduanScoreRecords = await db.query.scoreRecords.findMany({
+          where: and(inArray(scoreRecords.participantId, matchPartIds), ilike(scoreRecords.tahap, 'ADUAN%')),
+          orderBy: [asc(scoreRecords.rambahanNumber)]
+        });
+        for (const sr of aduanScoreRecords) {
+           aduanPartMap.set('SR-' + sr.participantId + '-' + sr.categoryId + '-' + sr.tahap?.toUpperCase() + '-' + sr.rambahanNumber, sr);
+        }
+      }
     }
 
     const scoreRecordMap = new Map<string, any>();
@@ -606,6 +631,64 @@ registerRouter.post("/dashboard-data", async (c) => {
           }
         }
 
+
+        const catMatches = allAduanMatches.filter(m => m.categoryId === pc.categoryId && (m.participantAId === p.id || m.participantBId === p.id));
+        const aduanMatchesFormatted = catMatches.map(m => {
+           const isA = m.participantAId === p.id;
+           const oppId = isA ? m.participantBId : m.participantAId;
+           const opp = oppId ? aduanPartMap.get(oppId) : null;
+           const myScore = isA ? m.scoreA : m.scoreB;
+           const oppScore = isA ? m.scoreB : m.scoreA;
+           const myShoot = isA ? m.shootoffScoreA : m.shootoffScoreB;
+           const tahapFormat = m.round ? 'ADUAN - ' + m.round.toUpperCase() : 'ADUAN';
+           const myRambahan = [];
+           const oppRambahan = [];
+           for (let rNum = 1; rNum <= 5; rNum++) {
+               const srMe = aduanPartMap.get('SR-' + p.id + '-' + pc.categoryId + '-' + tahapFormat + '-' + rNum);
+               if (srMe) {
+                   myRambahan.push({
+                       nomor: rNum,
+                       arrows: srMe.scores || [],
+                       totalRambahan: srMe.total.toString()
+                   });
+               }
+               if (oppId) {
+                   const srOpp = aduanPartMap.get('SR-' + oppId + '-' + pc.categoryId + '-' + tahapFormat + '-' + rNum);
+                   if (srOpp) {
+                       oppRambahan.push({
+                           nomor: rNum,
+                           arrows: srOpp.scores || [],
+                           totalRambahan: srOpp.total.toString()
+                       });
+                   }
+               }
+           }
+
+           let status = 'WAITING';
+           if (m.status === 'DONE') {
+               status = m.winnerId === p.id ? 'WIN' : 'LOSE';
+           }
+           let resScore = myScore !== null ? myScore : '-';
+           if (myShoot === 'WIN') resScore += ' (SO)';
+           let oppScoreStr = oppScore !== null ? oppScore : '-';
+           return {
+               round: m.round,
+               status: status,
+               me: {
+                   name: p.name,
+                   kontingen: p.kontingen,
+                   totalScore: resScore,
+                   rambahanData: myRambahan
+               },
+               opponent: {
+                   name: opp ? opp.name : 'Bye',
+                   kontingen: opp ? opp.kontingen : '',
+                   totalScore: oppScoreStr,
+                   rambahanData: oppRambahan
+               }
+           };
+        });
+        
         const elimRank = rankingMap.get(`${p.id}-${pc.categoryId}-ELIMINASI`);
         const elimTotal = elimRank?.totalSkor !== undefined && elimRank?.totalSkor !== null 
           ? elimRank.totalSkor.toString() 
@@ -615,6 +698,8 @@ registerRouter.post("/dashboard-data", async (c) => {
           categoryId: pc.categoryId,
           slug: cat?.slug || "",
           name: cat?.name || "Kategori",
+          uniqueId: p.uniqueId || "",
+          juaraLabel: pc.juaraLabel || null,
           isOfficial: cat?.isOfficial || false,
           gbt: gbtLabel,
           gelombang: pc.gelombangKual,
@@ -650,6 +735,7 @@ registerRouter.post("/dashboard-data", async (c) => {
             rank: kualRank?.rank ? kualRank.rank.toString() : "-",
             rambahanData: kualRambahanData,
           },
+          aduanMatches: aduanMatchesFormatted,
           eliminasi: (cat?.showEliminasi || hasElimDbScores) ? {
             gelombang: pc.gelombangElim ? pc.gelombangElim.toString() : (gbtElimLabel.split("-")[0] || ""),
             bantalan: pc.bantalanElim ? `${pc.bantalanElim}${pc.targetElim || ""}` : (gbtElimLabel.split("-")[1] || ""),
