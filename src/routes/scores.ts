@@ -739,15 +739,28 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       };
     });
 
-    // 5. Ambil scoreRecords per rambahan (skor arrow & total - Ambil yang paling baru/terakhir jika ada koreksi)
+    // 5. Ambil scoreRecords & scoreQueue per rambahan (skor arrow & total, foto, runner, data-entry)
     const allScoreRecs = await db.query.scoreRecords.findMany({
       where: eq(scoreRecords.categoryId, category.id),
       orderBy: [asc(scoreRecords.createdAt)],
     });
     const scoreRecordMap = new Map<string, typeof allScoreRecs[0]>();
     allScoreRecs.forEach((sr) => {
-      // Map akan otomatis menimpa skor lama dengan skor yang paling akhir di-input/dikoreksi
       scoreRecordMap.set(`${sr.participantId}-${sr.tahap?.toUpperCase()}-${sr.rambahanNumber}`, sr);
+    });
+
+    const allQueues = await db.query.scoreQueue.findMany({
+      where: eq(scoreQueue.categoryId, category.id),
+      orderBy: [asc(scoreQueue.createdAt)],
+    });
+    const queueMap = new Map<string, typeof allQueues[0]>();
+    allQueues.forEach((q) => {
+      // Ambil nomor rambahan dari teks tahapan jika ada
+      const match = (q.tahapan || "").match(/Rambahan\s*(\d+)/i);
+      const rNum = match ? parseInt(match[1], 10) : 1;
+      const isElim = (q.tahapan || "").toUpperCase().includes("ELIMINASI");
+      const tahapKey = isElim ? "ELIMINASI" : "KUALIFIKASI";
+      queueMap.set(`${q.participantId}-${tahapKey}-${rNum}`, q);
     });
 
     // 6. Ambil rankings Kualifikasi & Eliminasi
@@ -806,16 +819,27 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
 
         const rambahanData = [];
         for (let num = 1; num <= numRambahan; num++) {
-          const rec = scoreRecordMap.get(`${pc.participantId}-${tahap}-${num}`);
+          const recKey = `${pc.participantId}-${tahap}-${num}`;
+          const rec = scoreRecordMap.get(recKey);
+          const queueItem = queueMap.get(recKey);
           const rawArrows = rec?.scores || [];
           const arrows = Array.from({ length: numArrows }, (_, aIdx) => {
             const val = rawArrows[aIdx];
             return val !== undefined && val !== null && val !== "" ? val : "-";
           });
+
+          const photo = rec?.photoUrl || queueItem?.localPhotoPath || queueItem?.photoUrl || "";
+          const runner = queueItem?.runnerName || "-";
+          const dataEntry = queueItem?.dataEntryName || "-";
+
           rambahanData.push({
             nomor: num,
             arrows,
             totalRambahan: rec ? rec.total : "-",
+            photoUrl: photo,
+            runnerName: runner,
+            dataEntryName: dataEntry,
+            timestamp: queueItem?.createdAt ? new Date(queueItem.createdAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) : "-",
           });
         }
 

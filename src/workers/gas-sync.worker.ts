@@ -13,90 +13,12 @@ export interface GasSyncJobData {
   payload: GasPayload;
 }
 
-// 1. Inisialisasi Queue (hanya jika Redis aktif)
-export const gasSyncQueue: Queue<GasSyncJobData> | null = !isRedisDisabled
-  ? new Queue<GasSyncJobData>(QUEUE_NAME, {
-      connection: redis,
-      defaultJobOptions: {
-        attempts: 3, // Coba ulang 3 kali
-        backoff: {
-          type: "exponential",
-          delay: 2000, // Mulai 2 detik, lalu 4s, 8s
-        },
-        removeOnComplete: true, // Bersihkan job sukses agar memori Redis hemat
-        removeOnFail: false, // Pertahankan job gagal untuk inspeksi
-      },
-    })
-  : null;
+// GAS Sync / BullMQ Spreadsheet Dual-Write DINONAKTIFKAN PERMANEN (Sistem beralih 100% ke PostgreSQL SSOT)
+export const gasSyncQueue: Queue<GasSyncJobData> | null = null;
 
 export async function enqueueGasSync(action: string, payload: GasPayload): Promise<string> {
-  // DISABLE GAS SYNC PERMANENTLY
-  console.log(`🔇 [GAS-SYNC-ISOLATED] Sync "${action}" dilewati (mode isolasi lokal aktif)`);
-  return "local-isolated-log-id";
+  // Mode Standalone PostgreSQL: dual-write ke spreadsheet dinonaktifkan
+  return "isolated-local";
 }
 
-
-
-export const gasSyncWorker: Worker<GasSyncJobData> | null = !isRedisDisabled
-  ? new Worker<GasSyncJobData>(
-      QUEUE_NAME,
-      async (job: Job<GasSyncJobData>) => {
-        const { action, payload, logId } = job.data;
-
-        try {
-          // Kirim payload ke GAS
-          const result = await sendToGas(payload);
-
-          // Update status log menjadi DONE
-          if (logId) {
-            await db
-              .update(gasSyncLog)
-              .set({
-                status: result.success ? "DONE" : "FAILED",
-                errorMsg: result.error || null,
-                lastTried: new Date(),
-                retryCount: job.attemptsMade,
-              })
-              .where(eq(gasSyncLog.id, logId));
-          }
-
-          if (!result.success) {
-            console.warn(`⚠️ [GAS Worker] Gagal sync "${action}": ${result.error}`);
-            throw new Error(result.error || "Gagal kirim ke GAS");
-          }
-
-          console.log(`✅ [GAS Worker] Sukses sync "${action}" (Job ID: ${job.id})`);
-          return result.data;
-        } catch (error: any) {
-          // Update status log menjadi FAILED
-          if (logId) {
-            await db
-              .update(gasSyncLog)
-              .set({
-                status: "FAILED",
-                errorMsg: error.message || "Unknown error",
-                retryCount: job.attemptsMade,
-                lastTried: new Date(),
-              })
-              .where(eq(gasSyncLog.id, logId));
-          }
-
-          throw error;
-        }
-      },
-      {
-        connection: redis,
-        concurrency: 1, // Eksekusi serial 1 per 1 agar Google Sheets tidak rate limited (429)
-      }
-    )
-  : null;
-
-if (gasSyncWorker) {
-  gasSyncWorker.on("completed", (job) => {
-    console.log(`✅ [Worker] Sukses sync ke GAS: Job ${job.id} (${job.data.action})`);
-  });
-
-  gasSyncWorker.on("failed", (job, err) => {
-    console.error(`❌ [Worker] Gagal sync ke GAS: Job ${job?.id} (${job?.data?.action}) - ${err.message}`);
-  });
-}
+export const gasSyncWorker: Worker<GasSyncJobData> | null = null;
