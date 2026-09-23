@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { db } from "../db";
 import {
+  events,
   participants,
   participantCategories,
   eventCategories,
@@ -29,10 +30,24 @@ paymentsRouter.get("/pending", async (c) => {
       return c.json({ success: false, message: "Akses ditolak. PIN/Token tidak valid." }, 401);
     }
 
-    // Ambil data peserta beserta kategori dan status bayar
-    const allParticipants = await db.query.participants.findMany();
+    // Cek parameter event (Multi-Event Filter)
+    const eventParam = c.req.query("event") || c.req.query("eventSlug");
+    let targetEvent: any = null;
+    if (eventParam) {
+      const isEvUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventParam);
+      targetEvent = await db.query.events.findFirst({
+        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+      });
+    }
+
+    // Ambil data peserta beserta kategori dan status bayar (difilter per event jika ditentukan)
+    const allParticipants = await db.query.participants.findMany({
+      where: targetEvent ? eq(participants.eventId, targetEvent.id) : undefined,
+    });
     const allPCats = await db.query.participantCategories.findMany();
-    const allCats = await db.query.eventCategories.findMany();
+    const allCats = await db.query.eventCategories.findMany({
+      where: targetEvent ? eq(eventCategories.eventId, targetEvent.id) : undefined,
+    });
 
     const catMap = new Map<string, typeof allCats[0]>();
     for (const cat of allCats) {
@@ -417,6 +432,13 @@ paymentsRouter.post("/validate", async (c) => {
       catMap.set(cat.id, cat);
     }
 
+    const firstEvId = affectedParticipants[0]?.eventId;
+    const eventInfo = firstEvId
+      ? await db.query.events.findFirst({ where: eq(events.id, firstEvId) })
+      : null;
+    const eventName = eventInfo?.name || "Indonesia Horsebow Competition 2026";
+    const eventSlug = eventInfo?.slug || "indonesia-horsebow-competition-2026";
+
     const participantsPayload: any[] = [];
     for (const part of affectedParticipants) {
       const pCats = await db.query.participantCategories.findMany({
@@ -432,6 +454,8 @@ paymentsRouter.post("/validate", async (c) => {
           "Nama Peserta": part.name,
           "Kategori": cat ? cat.name : "Kategori",
           "kategoriSlug": cat ? cat.slug : "",
+          "eventName": eventName,
+          "eventSlug": eventSlug,
           "Asal Kontingen": part.kontingen || "-",
           "Asal Sekolah": part.asalSekolah || "-",
           "asalSekolah": part.asalSekolah || "-",
@@ -534,6 +558,8 @@ paymentsRouter.post("/reject", async (c) => {
 
     if (affectedParts.length > 0) {
       const p0 = affectedParts[0];
+      const ev = p0.eventId ? await db.query.events.findFirst({ where: eq(events.id, p0.eventId) }) : null;
+      const eventSlug = ev?.slug || "indonesia-horsebow-competition-2026";
       recipientPhone = (p0.koordinatorWhatsapp || p0.whatsapp || "").toString().replace(/[^0-9]/g, "");
       recipientName = p0.koordinatorName || p0.name || "Peserta";
       const isIndividu = p0.registrationType === "Individu" || affectedParts.length === 1;
@@ -541,7 +567,7 @@ paymentsRouter.post("/reject", async (c) => {
         ? `peserta=${p0.uniqueId}`
         : `kolektif=${orderId}`;
 
-      const dashboardUrl = `https://indonesia-horsebow-competition-2026.sangsakala.com/dashboard?${dashboardParam}`;
+      const dashboardUrl = `https://${eventSlug}.sangsakala.com/dashboard?${dashboardParam}`;
 
       let rejectMsg = `❌ *BUKTI PEMBAYARAN DITOLAK* ❌\n\n`;
       rejectMsg += `Halo *${recipientName}*,\n\n`;
@@ -683,10 +709,20 @@ paymentsRouter.post("/upload-bukti", async (c) => {
       fileName: firstFile?.fileName || `Bukti_${orderId}.jpg`,
     }).catch((err) => console.warn("⚠️ [Upload Bukti] GAS sync warning:", err));
 
+    const evId = parts[0]?.eventId;
+    let eventInfo = null;
+    if (evId) {
+      eventInfo = await db.query.events.findFirst({
+        where: eq(events.id, evId),
+      });
+    }
+
     return c.json({
       success: true,
       message: "Bukti berhasil diupload",
       fileUrl: allBuktiUrls,
+      eventSlug: eventInfo?.slug || null,
+      eventName: eventInfo?.name || null,
     });
   } catch (error: any) {
     console.error("❌ [Upload Bukti Error]:", error);
