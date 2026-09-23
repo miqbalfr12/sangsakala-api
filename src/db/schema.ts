@@ -7,6 +7,8 @@ import {
   timestamp,
   jsonb,
   date,
+  index,
+  unique,
 } from "drizzle-orm/pg-core";
 
 // ==========================================
@@ -222,56 +224,76 @@ export const scoreQueue = pgTable("score_queue", {
 // ==========================================
 // 7. SCORE RECORDS (Arsip Skor per Rambahan)
 // ==========================================
-export const scoreRecords = pgTable("score_records", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  participantId: uuid("participant_id")
-    .references(() => participants.id, { onDelete: "cascade" })
-    .notNull(),
-  eventId: uuid("event_id")
-    .references(() => events.id, { onDelete: "cascade" })
-    .notNull(),
-  categoryId: uuid("category_id")
-    .references(() => eventCategories.id, { onDelete: "cascade" })
-    .notNull(),
-  tahap: text("tahap").notNull(), // KUALIFIKASI | ELIMINASI
-  rambahanNumber: integer("rambahan_number").notNull(),
-  scores: text("scores").array().notNull(), // ["10", "9", "8", "7", "6", "M", "+"]
-  total: integer("total").notNull(),
-  jml5: integer("jml5").default(0),
-  jml6: integer("jml6").default(0),
-  jmlPlus: integer("jml_plus").default(0),
-  photoUrl: text("photo_url"),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const scoreRecords = pgTable(
+  "score_records",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    participantId: uuid("participant_id")
+      .references(() => participants.id, { onDelete: "cascade" })
+      .notNull(),
+    eventId: uuid("event_id")
+      .references(() => events.id, { onDelete: "cascade" })
+      .notNull(),
+    categoryId: uuid("category_id")
+      .references(() => eventCategories.id, { onDelete: "cascade" })
+      .notNull(),
+    tahap: text("tahap").notNull(), // KUALIFIKASI | ELIMINASI
+    rambahanNumber: integer("rambahan_number").notNull(),
+    scores: text("scores").array().notNull(), // ["10", "9", "8", "7", "6", "M", "+"]
+    total: integer("total").notNull(),
+    jml5: integer("jml5").default(0),
+    jml6: integer("jml6").default(0),
+    jmlPlus: integer("jml_plus").default(0),
+    photoUrl: text("photo_url"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_score_records_lookup").on(table.eventId, table.categoryId, table.tahap),
+    index("idx_score_records_participant").on(table.participantId),
+    unique("uq_participant_rambahan").on(
+      table.participantId,
+      table.categoryId,
+      table.tahap,
+      table.rambahanNumber
+    ),
+  ]
+);
 
 // ==========================================
 // 8. RANKINGS (Klasemen Otomatis)
 // ==========================================
-export const rankings = pgTable("rankings", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  eventId: uuid("event_id")
-    .references(() => events.id, { onDelete: "cascade" })
-    .notNull(),
-  categoryId: uuid("category_id")
-    .references(() => eventCategories.id, { onDelete: "cascade" })
-    .notNull(),
-  participantId: uuid("participant_id")
-    .references(() => participants.id, { onDelete: "cascade" })
-    .notNull(),
-  tahap: text("tahap").notNull(), // KUALIFIKASI | ELIMINASI
-  totalSkor: integer("total_skor").notNull().default(0),
-  jmlPlus: integer("jml_plus").notNull().default(0),
-  jml6: integer("jml6").notNull().default(0),
-  jml5: integer("jml5").notNull().default(0),
-  rank: integer("rank").notNull(),
-  needsShootoff: boolean("needs_shootoff").default(false),
-  shootoffScore: text("shootoff_score"),
-  shootoffClosest: boolean("shootoff_closest").default(false),
-  shootoffNotes: text("shootoff_notes"),
-  isShootoffDone: boolean("is_shootoff_done").default(false),
-  isShootoffWinner: boolean("is_shootoff_winner").default(false),
-  calculatedAt: timestamp("calculated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const rankings = pgTable(
+  "rankings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    eventId: uuid("event_id")
+      .references(() => events.id, { onDelete: "cascade" })
+      .notNull(),
+    categoryId: uuid("category_id")
+      .references(() => eventCategories.id, { onDelete: "cascade" })
+      .notNull(),
+    participantId: uuid("participant_id")
+      .references(() => participants.id, { onDelete: "cascade" })
+      .notNull(),
+    tahap: text("tahap").notNull(), // KUALIFIKASI | ELIMINASI
+    totalSkor: integer("total_skor").notNull().default(0),
+    jmlPlus: integer("jml_plus").notNull().default(0),
+    jml6: integer("jml6").notNull().default(0),
+    jml5: integer("jml5").notNull().default(0),
+    rank: integer("rank").notNull(),
+    needsShootoff: boolean("needs_shootoff").default(false),
+    shootoffScore: text("shootoff_score"),
+    shootoffClosest: boolean("shootoff_closest").default(false),
+    shootoffNotes: text("shootoff_notes"),
+    isShootoffDone: boolean("is_shootoff_done").default(false),
+    isShootoffWinner: boolean("is_shootoff_winner").default(false),
+    calculatedAt: timestamp("calculated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_rankings_cat_stage").on(table.categoryId, table.tahap, table.rank),
+    index("idx_rankings_participant").on(table.participantId),
+  ]
+);
 
 // ==========================================
 // 9. ADUAN MATCHES (Bagan Pertandingan)

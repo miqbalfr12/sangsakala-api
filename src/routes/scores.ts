@@ -17,7 +17,7 @@ import { calculateRambahanScores } from "../lib/scoring";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyAccessToken } from "../lib/jwt";
 import bcrypt from "bcryptjs";
-import { eq, and, sql, desc, asc, or } from "drizzle-orm";
+import { eq, and, sql, desc, asc, or, inArray } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../lib/categoryOrder";
 import { buildAduanRoundsPlan } from "./admin/gbt-aduan";
 
@@ -432,7 +432,8 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
     return 0;
   });
 
-  // Simpan ranking baru berurutan
+  // Siapkan data ranking baru untuk Batch / Bulk Insert sekaligus
+  const newRankingsBatch: any[] = [];
   let currentRank = 1;
   for (let i = 0; i < records.length; i++) {
     const r = records[i];
@@ -462,7 +463,7 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
     // Perlu Shoot-off jika seri di peringkat manapun dan belum diselesaikan SO-nya
     const needsShootoff = isTied && !isShootoffDone;
 
-    await db.insert(rankings).values({
+    newRankingsBatch.push({
       eventId,
       categoryId,
       participantId: r.participantId,
@@ -481,6 +482,11 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
     });
 
     currentRank++;
+  }
+
+  // Eksekusi dalam 1 single multi-row INSERT query (jauh lebih cepat daripada loop individual)
+  if (newRankingsBatch.length > 0) {
+    await db.insert(rankings).values(newRankingsBatch);
   }
 }
 
@@ -512,9 +518,13 @@ scoresRouter.get("/rankings/:categoryId", async (c) => {
       orderBy: [rankings.rank],
     });
 
-    // Ambil detail nama & kontingen peserta
+    // Ambil detail nama & kontingen HANYA untuk peserta yang ada di kategori ini (hemat RAM & query terfilter)
     const pIds = rankList.map((r) => r.participantId);
-    const pList = await db.query.participants.findMany();
+    const pList = pIds.length > 0
+      ? await db.query.participants.findMany({
+          where: inArray(participants.id, pIds),
+        })
+      : [];
     const pMap = new Map<string, typeof pList[0]>();
     for (const p of pList) {
       pMap.set(p.id, p);
