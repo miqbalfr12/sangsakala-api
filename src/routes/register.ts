@@ -338,6 +338,15 @@ registerRouter.post("/dashboard-data", async (c) => {
       });
     }
 
+    // Ambil info Event dari participant
+    const partEventId = allOrderParts[0]?.eventId;
+    let eventInfo: any = null;
+    if (partEventId) {
+      eventInfo = await db.query.events.findFirst({
+        where: eq(events.id, partEventId),
+      });
+    }
+
     // Ambil seluruh kategori & relasi participantCategories
     const allCats = await db.query.eventCategories.findMany();
     const catMap = new Map<string, typeof allCats[0]>();
@@ -815,6 +824,8 @@ registerRouter.post("/dashboard-data", async (c) => {
       orderStatus,
       koordinator: orderKoordinator,
       isFreeBypass,
+      eventSlug: eventInfo?.slug || null,
+      eventName: eventInfo?.name || null,
       participants: participantsList,
     };
 

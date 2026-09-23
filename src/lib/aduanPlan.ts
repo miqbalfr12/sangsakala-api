@@ -1,0 +1,524 @@
+// Aduan Rounds Planning & Bracket Geometry Helper
+
+export interface AduanMatchPlan {
+  matchNumber: number;
+  round: string;
+  roundKey: "r16" | "r8" | "r4" | "final" | "j3";
+  gelombang: number;
+  bantalan: number;
+  targetFaceA: string;
+  targetFaceB: string;
+  slotLabel: string;
+  seedA: number | null;
+  seedB: number | null;
+  feederA: string;
+  feederB: string;
+  participantA: { id: string; name: string; kontingen: string; uniqueId?: string } | null;
+  participantB: { id: string; name: string; kontingen: string; uniqueId?: string } | null;
+  scoreA?: number | null;
+  scoreB?: number | null;
+  winnerId?: string | null;
+  status?: string;
+}
+
+interface AduanRoundPlan {
+  id: string; // "r16", "r8", "r4", "final"
+  title: string;
+  shortTitle: string;
+  matchesCount: number;
+  buttsCount: number;
+  gelombang: number;
+  startBantalan: number;
+  endBantalan: number;
+  matches: AduanMatchPlan[];
+}
+
+export function buildAduanRoundsPlan(
+  quotaAduan: number,
+  defaultGelombang: number,
+  defaultStartBantalan: number,
+  sourceParticipants: any[],
+  existingMatches: any[] = [],
+  roundsConfig?: Record<string, { gelombang: number; startBantalan: number }>
+): {
+  rounds: AduanRoundPlan[];
+  matches: AduanMatchPlan[];
+  activeButts: number;
+  roundsConfig: Record<string, { gelombang: number; startBantalan: number }>;
+} {
+  // Standar turnamen FESPATI adalah 16 Besar (fallback ke 16 jika kuota 32 atau lainnya)
+  const baganSize = [4, 8].includes(quotaAduan) ? quotaAduan : 16;
+  const existingMap = new Map(existingMatches.map((m) => [m.matchNumber, m]));
+  const partMap = new Map(sourceParticipants.filter(Boolean).map((p) => [p.id, p]));
+
+  const getRoundConfig = (roundKey: string, matchNumbers: number[]) => {
+    if (roundsConfig && roundsConfig[roundKey]) {
+      const g = Number(roundsConfig[roundKey].gelombang);
+      const sb = Number(roundsConfig[roundKey].startBantalan);
+      return {
+        gelombang: !isNaN(g) && g > 0 ? g : defaultGelombang,
+        startBantalan: !isNaN(sb) && sb > 0 ? sb : defaultStartBantalan,
+      };
+    }
+    const roundExisting = existingMatches.filter(
+      (em) => matchNumbers.includes(em.matchNumber) && em.bantalan !== null && em.bantalan !== undefined
+    );
+    if (roundExisting.length > 0) {
+      const rG = roundExisting[0].gelombang || defaultGelombang;
+      const minBt = Math.min(...roundExisting.map((em) => em.bantalan!));
+      return {
+        gelombang: rG,
+        startBantalan: minBt,
+      };
+    }
+    return {
+      gelombang: defaultGelombang,
+      startBantalan: defaultStartBantalan,
+    };
+  };
+
+  const rounds: AduanRoundPlan[] = [];
+  const allMatches: AduanMatchPlan[] = [];
+
+  if (baganSize === 16) {
+    // 1. Babak 1/8 (16 Besar) - 8 Matches
+    const r16Pairings = [
+      { m: 1, sA: 1, sB: 16 },
+      { m: 2, sA: 8, sB: 9 },
+      { m: 3, sA: 4, sB: 13 },
+      { m: 4, sA: 5, sB: 12 },
+      { m: 5, sA: 2, sB: 15 },
+      { m: 6, sA: 7, sB: 10 },
+      { m: 7, sA: 3, sB: 14 },
+      { m: 8, sA: 6, sB: 11 },
+    ];
+
+    const r16Cfg = getRoundConfig("r16", [1, 2, 3, 4, 5, 6, 7, 8]);
+    const r16Matches: AduanMatchPlan[] = r16Pairings.map((pair, idx) => {
+      const buttNum = r16Cfg.startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      // Di Babak 1, peserta SELALU ditentukan dari peringkat seeding eliminasi/kualifikasi
+      const pA = sourceParticipants[pair.sA - 1] || null;
+      const pB = sourceParticipants[pair.sB - 1] || null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Babak 1/8",
+        roundKey: "r16",
+        gelombang: r16Cfg.gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${r16Cfg.gelombang}-${buttNum} (Target A vs B)`,
+        seedA: pair.sA,
+        seedB: pair.sB,
+        feederA: `Seed #${pair.sA}`,
+        feederB: `Seed #${pair.sB}`,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId, score: (pA as any).score, soScore: (pA as any).soScore } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId, score: (pB as any).score, soScore: (pB as any).soScore } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r16",
+      title: "Babak 1/8 (16 Besar)",
+      shortTitle: "16 Besar",
+      matchesCount: 8,
+      buttsCount: 8,
+      gelombang: r16Cfg.gelombang,
+      startBantalan: r16Cfg.startBantalan,
+      endBantalan: r16Cfg.startBantalan + 7,
+      matches: r16Matches,
+    });
+
+    // 2. Perempat Final (8 Besar) - 4 Matches (M9 - M12)
+    const r8Pairings = [
+      { m: 9, fA: "Pemenang M1", fB: "Pemenang M2", feederM1: 1, feederM2: 2 },
+      { m: 10, fA: "Pemenang M3", fB: "Pemenang M4", feederM1: 3, feederM2: 4 },
+      { m: 11, fA: "Pemenang M5", fB: "Pemenang M6", feederM1: 5, feederM2: 6 },
+      { m: 12, fA: "Pemenang M7", fB: "Pemenang M8", feederM1: 7, feederM2: 8 },
+    ];
+
+    const r8Cfg = getRoundConfig("r8", [9, 10, 11, 12]);
+    const r8Matches: AduanMatchPlan[] = r8Pairings.map((pair, idx) => {
+      const buttNum = r8Cfg.startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const m1Ex = existingMap.get(pair.feederM1);
+      const m2Ex = existingMap.get(pair.feederM2);
+
+      const pA = ex?.participantAId
+        ? partMap.get(ex.participantAId)
+        : m1Ex?.winnerId
+        ? partMap.get(m1Ex.winnerId)
+        : null;
+
+      const pB = ex?.participantBId
+        ? partMap.get(ex.participantBId)
+        : m2Ex?.winnerId
+        ? partMap.get(m2Ex.winnerId)
+        : null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Perempat Final",
+        roundKey: "r8",
+        gelombang: r8Cfg.gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${r8Cfg.gelombang}-${buttNum} (Target A vs B)`,
+        seedA: null,
+        seedB: null,
+        feederA: pair.fA,
+        feederB: pair.fB,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r8",
+      title: "Perempat Final (8 Besar)",
+      shortTitle: "8 Besar",
+      matchesCount: 4,
+      buttsCount: 4,
+      gelombang: r8Cfg.gelombang,
+      startBantalan: r8Cfg.startBantalan,
+      endBantalan: r8Cfg.startBantalan + 3,
+      matches: r8Matches,
+    });
+
+    // 3. Semifinal (4 Besar) - 2 Matches (M13 - M14)
+    const r4Pairings = [
+      { m: 13, fA: "Pemenang M9", fB: "Pemenang M10", feederM1: 9, feederM2: 10 },
+      { m: 14, fA: "Pemenang M11", fB: "Pemenang M12", feederM1: 11, feederM2: 12 },
+    ];
+
+    const r4Cfg = getRoundConfig("r4", [13, 14]);
+    const r4Matches: AduanMatchPlan[] = r4Pairings.map((pair, idx) => {
+      const buttNum = r4Cfg.startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const m1Ex = existingMap.get(pair.feederM1);
+      const m2Ex = existingMap.get(pair.feederM2);
+
+      const pA = ex?.participantAId
+        ? partMap.get(ex.participantAId)
+        : m1Ex?.winnerId
+        ? partMap.get(m1Ex.winnerId)
+        : null;
+
+      const pB = ex?.participantBId
+        ? partMap.get(ex.participantBId)
+        : m2Ex?.winnerId
+        ? partMap.get(m2Ex.winnerId)
+        : null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Semifinal",
+        roundKey: "r4",
+        gelombang: r4Cfg.gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${r4Cfg.gelombang}-${buttNum} (Target A vs B)`,
+        seedA: null,
+        seedB: null,
+        feederA: pair.fA,
+        feederB: pair.fB,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r4",
+      title: "Semifinal (4 Besar)",
+      shortTitle: "Semifinal",
+      matchesCount: 2,
+      buttsCount: 2,
+      gelombang: r4Cfg.gelombang,
+      startBantalan: r4Cfg.startBantalan,
+      endBantalan: r4Cfg.startBantalan + 1,
+      matches: r4Matches,
+    });
+
+    // 4. Final & Perebutan Juara 3 (2 Besar) - 2 Matches (M15 - M16)
+    const finalCfg = getRoundConfig("final", [15, 16]);
+    const ex13 = existingMap.get(13);
+    const ex14 = existingMap.get(14);
+    const loser13 = ex13?.status === "DONE" && ex13?.winnerId
+      ? (ex13.winnerId === ex13.participantAId ? ex13.participantBId : ex13.participantAId)
+      : null;
+    const loser14 = ex14?.status === "DONE" && ex14?.winnerId
+      ? (ex14.winnerId === ex14.participantAId ? ex14.participantBId : ex14.participantAId)
+      : null;
+
+    const ex15 = existingMap.get(15);
+    const p15A = ex15?.participantAId ? partMap.get(ex15.participantAId) : loser13 ? partMap.get(loser13) : null;
+    const p15B = ex15?.participantBId ? partMap.get(ex15.participantBId) : loser14 ? partMap.get(loser14) : null;
+
+    const m15: AduanMatchPlan = {
+      matchNumber: 15,
+      round: "Perebutan Juara 3",
+      roundKey: "j3",
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Kalah Semifinal 1 (M13)",
+      feederB: "Kalah Semifinal 2 (M14)",
+      participantA: p15A ? { id: p15A.id, name: p15A.name, kontingen: p15A.kontingen, uniqueId: p15A.uniqueId } : null,
+      participantB: p15B ? { id: p15B.id, name: p15B.name, kontingen: p15B.kontingen, uniqueId: p15B.uniqueId } : null,
+      scoreA: ex15?.scoreA ?? null,
+      scoreB: ex15?.scoreB ?? null,
+      winnerId: ex15?.winnerId ?? null,
+      status: ex15?.status ?? "PENDING",
+    };
+
+    const ex16 = existingMap.get(16);
+    const p16A = ex16?.participantAId ? partMap.get(ex16.participantAId) : ex13?.winnerId ? partMap.get(ex13.winnerId) : null;
+    const p16B = ex16?.participantBId ? partMap.get(ex16.participantBId) : ex14?.winnerId ? partMap.get(ex14.winnerId) : null;
+
+    const m16: AduanMatchPlan = {
+      matchNumber: 16,
+      round: "Final Emas (Juara 1 & 2)",
+      roundKey: "final",
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan + 1,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan + 1} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Pemenang Semifinal 1 (M13)",
+      feederB: "Pemenang Semifinal 2 (M14)",
+      participantA: p16A ? { id: p16A.id, name: p16A.name, kontingen: p16A.kontingen, uniqueId: p16A.uniqueId } : null,
+      participantB: p16B ? { id: p16B.id, name: p16B.name, kontingen: p16B.kontingen, uniqueId: p16B.uniqueId } : null,
+      scoreA: ex16?.scoreA ?? null,
+      scoreB: ex16?.scoreB ?? null,
+      winnerId: ex16?.winnerId ?? null,
+      status: ex16?.status ?? "PENDING",
+    };
+
+    allMatches.push(m15, m16);
+
+    rounds.push({
+      id: "final",
+      title: "Final & Perebutan Juara 3",
+      shortTitle: "Final & Juara 3",
+      matchesCount: 2,
+      buttsCount: 2,
+      gelombang: finalCfg.gelombang,
+      startBantalan: finalCfg.startBantalan,
+      endBantalan: finalCfg.startBantalan + 1,
+      matches: [m15, m16],
+    });
+  } else if (baganSize === 8) {
+    // 8 Besar implementation
+    const r8Pairings = [
+      { m: 1, sA: 1, sB: 8 },
+      { m: 2, sA: 4, sB: 5 },
+      { m: 3, sA: 2, sB: 7 },
+      { m: 4, sA: 3, sB: 6 },
+    ];
+    const r8Cfg = getRoundConfig("r8", [1, 2, 3, 4]);
+    const r8Matches: AduanMatchPlan[] = r8Pairings.map((pair, idx) => {
+      const buttNum = r8Cfg.startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const pA = sourceParticipants[pair.sA - 1] || null;
+      const pB = sourceParticipants[pair.sB - 1] || null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Perempat Final",
+        roundKey: "r8",
+        gelombang: r8Cfg.gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${r8Cfg.gelombang}-${buttNum} (Target A vs B)`,
+        seedA: pair.sA,
+        seedB: pair.sB,
+        feederA: `Seed #${pair.sA}`,
+        feederB: `Seed #${pair.sB}`,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId, score: (pA as any).score, soScore: (pA as any).soScore } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId, score: (pB as any).score, soScore: (pB as any).soScore } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r8",
+      title: "Perempat Final (8 Besar)",
+      shortTitle: "8 Besar",
+      matchesCount: 4,
+      buttsCount: 4,
+      gelombang: r8Cfg.gelombang,
+      startBantalan: r8Cfg.startBantalan,
+      endBantalan: r8Cfg.startBantalan + 3,
+      matches: r8Matches,
+    });
+
+    const r4Pairings = [
+      { m: 5, fA: "Pemenang M1", fB: "Pemenang M2", feederM1: 1, feederM2: 2 },
+      { m: 6, fA: "Pemenang M3", fB: "Pemenang M4", feederM1: 3, feederM2: 4 },
+    ];
+    const r4Cfg = getRoundConfig("r4", [5, 6]);
+    const r4Matches: AduanMatchPlan[] = r4Pairings.map((pair, idx) => {
+      const buttNum = r4Cfg.startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const m1Ex = existingMap.get(pair.feederM1);
+      const m2Ex = existingMap.get(pair.feederM2);
+      const pA = ex?.participantAId ? partMap.get(ex.participantAId) : m1Ex?.winnerId ? partMap.get(m1Ex.winnerId) : null;
+      const pB = ex?.participantBId ? partMap.get(ex.participantBId) : m2Ex?.winnerId ? partMap.get(m2Ex.winnerId) : null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Semifinal",
+        roundKey: "r4",
+        gelombang: r4Cfg.gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${r4Cfg.gelombang}-${buttNum} (Target A vs B)`,
+        seedA: null,
+        seedB: null,
+        feederA: pair.fA,
+        feederB: pair.fB,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r4",
+      title: "Semifinal (4 Besar)",
+      shortTitle: "Semifinal",
+      matchesCount: 2,
+      buttsCount: 2,
+      gelombang: r4Cfg.gelombang,
+      startBantalan: r4Cfg.startBantalan,
+      endBantalan: r4Cfg.startBantalan + 1,
+      matches: r4Matches,
+    });
+
+    const finalCfg = getRoundConfig("final", [7, 8]);
+    const ex5 = existingMap.get(5);
+    const ex6 = existingMap.get(6);
+    const loser5 = ex5?.status === "DONE" && ex5?.winnerId ? (ex5.winnerId === ex5.participantAId ? ex5.participantBId : ex5.participantAId) : null;
+    const loser6 = ex6?.status === "DONE" && ex6?.winnerId ? (ex6.winnerId === ex6.participantAId ? ex6.participantBId : ex6.participantAId) : null;
+
+    const ex7 = existingMap.get(7);
+    const p7A = ex7?.participantAId ? partMap.get(ex7.participantAId) : loser5 ? partMap.get(loser5) : null;
+    const p7B = ex7?.participantBId ? partMap.get(ex7.participantBId) : loser6 ? partMap.get(loser6) : null;
+
+    const m7: AduanMatchPlan = {
+      matchNumber: 7,
+      round: "Perebutan Juara 3",
+      roundKey: "j3",
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Kalah Semifinal 1 (M5)",
+      feederB: "Kalah Semifinal 2 (M6)",
+      participantA: p7A ? { id: p7A.id, name: p7A.name, kontingen: p7A.kontingen, uniqueId: p7A.uniqueId } : null,
+      participantB: p7B ? { id: p7B.id, name: p7B.name, kontingen: p7B.kontingen, uniqueId: p7B.uniqueId } : null,
+      scoreA: ex7?.scoreA ?? null,
+      scoreB: ex7?.scoreB ?? null,
+      winnerId: ex7?.winnerId ?? null,
+      status: ex7?.status ?? "PENDING",
+    };
+
+    const ex8 = existingMap.get(8);
+    const p8A = ex8?.participantAId ? partMap.get(ex8.participantAId) : ex5?.winnerId ? partMap.get(ex5.winnerId) : null;
+    const p8B = ex8?.participantBId ? partMap.get(ex8.participantBId) : ex6?.winnerId ? partMap.get(ex6.winnerId) : null;
+
+    const m8: AduanMatchPlan = {
+      matchNumber: 8,
+      round: "Final Emas (Juara 1 & 2)",
+      roundKey: "final",
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan + 1,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan + 1} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Pemenang Semifinal 1 (M5)",
+      feederB: "Pemenang Semifinal 2 (M6)",
+      participantA: p8A ? { id: p8A.id, name: p8A.name, kontingen: p8A.kontingen, uniqueId: p8A.uniqueId } : null,
+      participantB: p8B ? { id: p8B.id, name: p8B.name, kontingen: p8B.kontingen, uniqueId: p8B.uniqueId } : null,
+      scoreA: ex8?.scoreA ?? null,
+      scoreB: ex8?.scoreB ?? null,
+      winnerId: ex8?.winnerId ?? null,
+      status: ex8?.status ?? "PENDING",
+    };
+
+    allMatches.push(m7, m8);
+    rounds.push({
+      id: "final",
+      title: "Final & Perebutan Juara 3",
+      shortTitle: "Final & Juara 3",
+      matchesCount: 2,
+      buttsCount: 2,
+      gelombang: finalCfg.gelombang,
+      startBantalan: finalCfg.startBantalan,
+      endBantalan: finalCfg.startBantalan + 1,
+      matches: [m7, m8],
+    });
+  }
+
+  const effectiveRoundsConfig: Record<string, { gelombang: number; startBantalan: number; isPublished?: boolean }> = {};
+  for (const r of rounds) {
+    const isPub = roundsConfig && roundsConfig[r.id]?.isPublished !== undefined
+      ? Boolean(roundsConfig[r.id]?.isPublished)
+      : false;
+    r.isPublished = isPub;
+    effectiveRoundsConfig[r.id] = {
+      gelombang: r.gelombang,
+      startBantalan: r.startBantalan,
+      isPublished: isPub,
+    };
+  }
+
+  const activeButts = Math.max(...rounds.map((r) => r.buttsCount), 0);
+  return { rounds, matches: allMatches, activeButts, roundsConfig: effectiveRoundsConfig };
+}
+

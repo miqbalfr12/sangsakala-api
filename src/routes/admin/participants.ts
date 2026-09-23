@@ -17,7 +17,7 @@ import {
 import { autoPackCategoryGBT, getNextPaymentSeq } from "../../lib/gbt";
 import { enqueueGasSync } from "../../workers/gas-sync.worker";
 import { verifyPanitiaAccess } from "../../lib/auth-helper";
-import { eq, and, desc, asc, sql, ilike, or, count } from "drizzle-orm";
+import { eq, and, desc, asc, sql, ilike, or, count, inArray } from "drizzle-orm";
 import Papa from "papaparse";
 import bcrypt from "bcryptjs";
 import { clearPinCache } from "../auth";
@@ -36,6 +36,7 @@ import {
   normalizeCategorySlug,
   MASTER_SPREADSHEET_ID,
   EVENT_SLUG,
+  getActiveEvent,
 } from "./_helpers";
 
 export const participantsRouter = new Hono();
@@ -50,17 +51,28 @@ participantsRouter.get("/participants", async (c) => {
     const categoryId = c.req.query("categoryId") || "";
     const status = c.req.query("status") || "";
 
-    const allCats = await db.query.eventCategories.findMany();
+    const activeEvent = await getActiveEvent();
+    const eventId = activeEvent?.id;
+
+    const allCats = await db.query.eventCategories.findMany({
+      where: eventId ? eq(eventCategories.eventId, eventId) : undefined,
+    });
     const catMap = new Map<string, typeof allCats[0]>();
     for (const cat of allCats) {
       catMap.set(cat.id, cat);
     }
 
     const allParts = await db.query.participants.findMany({
+      where: eventId ? eq(participants.eventId, eventId) : undefined,
       orderBy: [asc(participants.createdAt), asc(participants.uniqueId)],
     });
 
-    const allPCats = await db.query.participantCategories.findMany();
+    const activePartIds = allParts.map((p) => p.id);
+    const allPCats = activePartIds.length > 0
+      ? await db.query.participantCategories.findMany({
+          where: inArray(participantCategories.participantId, activePartIds),
+        })
+      : [];
     const pCatMap = new Map<string, typeof allPCats>();
     for (const pc of allPCats) {
       const list = pCatMap.get(pc.participantId) || [];
