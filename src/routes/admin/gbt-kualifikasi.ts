@@ -321,6 +321,7 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         kontingen: p?.kontingen || "-",
         sekolah: p?.asalSekolah || "-",
         nisn: p?.nisn || "-",
+        noKta: p?.noKta || "-",
         whatsapp: p?.whatsapp || "-",
         email: p?.email || "-",
         provinsi: p?.provinsi || "-",
