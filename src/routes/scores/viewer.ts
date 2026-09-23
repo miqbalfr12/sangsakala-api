@@ -8,6 +8,7 @@ import {
   scoreRecords,
   rankings,
   aduanMatches,
+  scoreQueue,
 } from "../../db/schema";
 import { eq, and, asc, or, inArray } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../../lib/categoryOrder";
