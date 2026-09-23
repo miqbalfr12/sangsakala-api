@@ -36,6 +36,7 @@ import {
   normalizeCategorySlug,
   MASTER_SPREADSHEET_ID,
   EVENT_SLUG,
+  getActiveEvent,
 } from "./_helpers";
 
 export const statsRouter = new Hono();
