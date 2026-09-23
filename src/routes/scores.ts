@@ -20,6 +20,7 @@ import bcrypt from "bcryptjs";
 import { eq, and, sql, desc, asc, or, inArray } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../lib/categoryOrder";
 import { buildAduanRoundsPlan } from "./admin/gbt-aduan";
+import { getActiveEvent } from "./admin/_helpers";
 
 export const scoresRouter = new Hono();
 
@@ -570,6 +571,9 @@ scoresRouter.get("/rankings/:categoryId", async (c) => {
 // ==========================================
 scoresRouter.get("/stages", async (c) => {
   try {
+    const activeEvent = await getActiveEvent();
+    const eventId = activeEvent?.id;
+
     const list = await db
       .select({
         id: eventCategories.id,
@@ -581,7 +585,8 @@ scoresRouter.get("/stages", async (c) => {
         isEliminasiLocked: eventCategories.isEliminasiLocked,
         isAduanLocked: eventCategories.isAduanLocked,
       })
-      .from(eventCategories);
+      .from(eventCategories)
+      .where(eventId ? eq(eventCategories.eventId, eventId) : undefined);
 
     const stagesMap: Record<string, any> = {};
     const sanitizedList = sortCategoriesCanonical(
@@ -684,9 +689,12 @@ scoresRouter.get("/viewer/:categorySlug", async (c) => {
       return c.json({ success: false, message: `Kategori "${categorySlug}" tidak ditemukan` }, 404);
     }
 
-    // 1. Ambil seluruh kategori lomba untuk CategorySwitcher
+    // 1. Ambil seluruh kategori lomba untuk CategorySwitcher (HANYA milik event yang sama)
     const allCategories = await db.query.eventCategories.findMany({
-      where: eq(eventCategories.isOfficial, false),
+      where: and(
+        eq(eventCategories.eventId, category.eventId),
+        eq(eventCategories.isOfficial, false)
+      ),
       orderBy: [asc(eventCategories.id)],
     });
 

@@ -370,3 +370,12 @@ export const activityLogs = pgTable("activity_logs", {
   ipAddress: text("ip_address"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// ==========================================
+// 13. APP SETTINGS (Global Configuration & Active Event)
+// ==========================================
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(), // e.g. "active_event_slug"
+  value: jsonb("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});

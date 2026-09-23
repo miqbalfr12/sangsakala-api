@@ -36,9 +36,92 @@ import {
   normalizeCategorySlug,
   MASTER_SPREADSHEET_ID,
   EVENT_SLUG,
+  getActiveEvent,
+  getActiveEventSlug,
 } from "./_helpers";
+import { appSettings } from "../../db/schema";
 
 export const settingsRouter = new Hono();
+
+// ==========================================
+// 0. GET /admin/events & PATCH /admin/active-event
+// Manajemen Multi-Event & Selektor Event Aktif
+// ==========================================
+settingsRouter.get("/events", async (c) => {
+  try {
+    const allEvents = await db.query.events.findMany({
+      orderBy: [desc(events.createdAt)],
+    });
+    const activeSlug = await getActiveEventSlug();
+
+    return c.json({
+      success: true,
+      events: allEvents.map((e) => ({
+        id: e.id,
+        slug: e.slug,
+        name: e.name,
+        venue: e.venue,
+        dateStart: e.dateStart,
+        status: e.status,
+      })),
+      activeEventSlug: activeSlug,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+settingsRouter.patch("/active-event", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { slug } = body;
+
+    if (!slug) {
+      return c.json({ success: false, message: "Slug event harus diisi" }, 400);
+    }
+
+    const targetEvent = await db.query.events.findFirst({
+      where: eq(events.slug, slug),
+    });
+
+    if (!targetEvent) {
+      return c.json({ success: false, message: `Event "${slug}" tidak ditemukan` }, 404);
+    }
+
+    // Simpan ke app_settings
+    await db
+      .insert(appSettings)
+      .values({
+        key: "active_event_slug",
+        value: slug,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: {
+          value: slug,
+          updatedAt: new Date(),
+        },
+      });
+
+    // Invalidate viewer cache & notify
+    invalidateViewerCache();
+    notifyViewerRealtime();
+    notifySocketLiveScore("ALL");
+
+    return c.json({
+      success: true,
+      message: `Event aktif berhasil diubah ke "${targetEvent.name}"`,
+      activeEvent: {
+        id: targetEvent.id,
+        slug: targetEvent.slug,
+        name: targetEvent.name,
+      },
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
 
 // ==========================================
 // 10. GET /admin/maintenance (and also accessible as /public/maintenance)

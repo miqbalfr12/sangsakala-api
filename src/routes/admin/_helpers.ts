@@ -1,7 +1,38 @@
 import { invalidateViewerCache } from "../scores";
+import { db } from "../../db";
+import { events, appSettings } from "../../db/schema";
+import { eq } from "drizzle-orm";
 
 export const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
-export const EVENT_SLUG = "indonesia-horsebow-competition-2026";
+export const DEFAULT_EVENT_SLUG = "indonesia-horsebow-competition-2026";
+export const EVENT_SLUG = DEFAULT_EVENT_SLUG;
+
+export async function getActiveEventSlug(): Promise<string> {
+  try {
+    const setting = await db.query.appSettings.findFirst({
+      where: eq(appSettings.key, "active_event_slug"),
+    });
+    if (setting && setting.value) {
+      const val = typeof setting.value === "string" ? setting.value : (setting.value as any).slug || String(setting.value);
+      return val.replace(/"/g, "").trim();
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_EVENT_SLUG;
+}
+
+export async function getActiveEvent() {
+  const slug = await getActiveEventSlug();
+  const event = await db.query.events.findFirst({
+    where: eq(events.slug, slug),
+  });
+  if (event) return event;
+  // Fallback ke event default
+  return await db.query.events.findFirst({
+    where: eq(events.slug, DEFAULT_EVENT_SLUG),
+  });
+}
 
 export function isUUID(str: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);

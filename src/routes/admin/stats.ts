@@ -70,7 +70,12 @@ statsRouter.get("/stats", async (c) => {
       .from(gasSyncLog)
       .where(eq(gasSyncLog.status, "FAILED"));
 
-    const rawCategories = await db.query.eventCategories.findMany();
+    const activeEvent = await getActiveEvent();
+    const eventId = activeEvent?.id;
+
+    const rawCategories = await db.query.eventCategories.findMany({
+      where: eventId ? eq(eventCategories.eventId, eventId) : undefined,
+    });
 
     const categories = sortCategoriesCanonical(
       rawCategories.map((cat) => ({
