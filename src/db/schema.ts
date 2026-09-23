@@ -104,6 +104,7 @@ export const participants = pgTable("participants", {
   kontingen: text("kontingen"),
   asalSekolah: text("asal_sekolah"),
   nisn: text("nisn"),
+  noKta: text("no_kta"),
   birthDate: date("birth_date"),
   ageAtEvent: integer("age_at_event"),
   gender: text("gender"), // L | P
