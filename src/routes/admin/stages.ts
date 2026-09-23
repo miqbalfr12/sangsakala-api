@@ -45,6 +45,7 @@ export const stagesRouter = new Hono();
 // List Status Lock & Unlock Tab Seluruh Kategori
 // ==========================================
 stagesRouter.get("/stages", async (c) => {
+  try {
     const activeEvent = await getActiveEvent();
     const eventId = activeEvent?.id;
 
