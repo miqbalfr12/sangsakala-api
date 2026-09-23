@@ -51,14 +51,14 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       return c.json({ success: false, message: `Kategori "${categorySlug}" tidak ditemukan` }, 404);
     }
 
-    // 1. Ambil seluruh kategori lomba untuk CategorySwitcher (HANYA milik event yang sama)
-    const allCategories = await db.query.eventCategories.findMany({
+    // 1. Ambil seluruh kategori lomba untuk CategorySwitcher (HANYA milik event yang sama, urut kanonikal)
+    const rawCategories = await db.query.eventCategories.findMany({
       where: and(
         eq(eventCategories.eventId, category.eventId),
         eq(eventCategories.isOfficial, false)
       ),
-      orderBy: [asc(eventCategories.id)],
     });
+    const allCategories = sortCategoriesCanonical(rawCategories);
 
     // 2. Ambil seluruh peserta untuk pemetaan nama & No. Urut Pendaftaran Global
     const allParts = await db.query.participants.findMany({
