@@ -8,6 +8,7 @@ import {
 } from "../../db/schema";
 import { eq, and, asc } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../../lib/categoryOrder";
+import { getActiveEvent } from "../admin/_helpers";
 
 export const stagesRouter = new Hono();
 
