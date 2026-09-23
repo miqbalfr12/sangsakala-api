@@ -717,12 +717,43 @@ paymentsRouter.post("/upload-bukti", async (c) => {
       });
     }
 
+    // Ambil detail data peserta untuk respon notifikasi WAG
+    const participantDetails = [];
+    const targetParts = participantId
+      ? parts.filter((p) => p.uniqueId === participantId || p.id === participantId)
+      : parts;
+    const partsToUse = targetParts.length > 0 ? targetParts : parts;
+
+    for (const part of partsToUse) {
+      const pCats = await db.query.participantCategories.findMany({
+        where: eq(participantCategories.participantId, part.id),
+      });
+
+      const catNames: string[] = [];
+      for (const pc of pCats) {
+        const cat = await db.query.eventCategories.findFirst({
+          where: eq(eventCategories.id, pc.categoryId),
+        });
+        if (cat) catNames.push(cat.slug || cat.name);
+      }
+
+      participantDetails.push({
+        uniqueId: part.uniqueId,
+        name: part.name,
+        asalSekolah: part.asalSekolah,
+        nisn: part.nisn,
+        noKta: part.noKta,
+        kategori: catNames.join(", "),
+      });
+    }
+
     return c.json({
       success: true,
       message: "Bukti berhasil diupload",
       fileUrl: allBuktiUrls,
       eventSlug: eventInfo?.slug || null,
       eventName: eventInfo?.name || null,
+      participants: participantDetails,
     });
   } catch (error: any) {
     console.error("❌ [Upload Bukti Error]:", error);
