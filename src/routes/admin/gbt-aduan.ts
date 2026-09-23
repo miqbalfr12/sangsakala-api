@@ -94,21 +94,36 @@ gbtAduanRouter.post("/gbt/aduan/sync-certificates", async (c) => {
       return a.name.localeCompare(b.name);
     });
 
-    let currentOffset = 0;
-    
+    // Pre-fetch events
+    const allEvents = await db.query.events.findMany();
+    const eventMap = new Map(allEvents.map((e) => [e.id, e]));
+
+    // Offset per event code (SDSG vs IHC)
+    const eventOffsetMap = new Map<string, number>();
+    let totalSyncedCount = 0;
+
     // Process each category
     for (const cat of categories) {
+      const catEvent = cat.eventId ? eventMap.get(cat.eventId) : null;
+      const isSelekcab =
+        catEvent?.slug?.includes("selekcab") ||
+        catEvent?.slug?.includes("scoring-day") ||
+        (cat.name && cat.name.toLowerCase().includes("pelajar u-"));
+      const certConfig = (catEvent?.config as any)?.certificate;
+      const eventCode = certConfig?.eventCode || (isSelekcab ? "SDSG" : "IHC");
+      const period = certConfig?.period || (isSelekcab ? "X-2026" : "IX-2026");
+
       const pCats = await db.query.participantCategories.findMany({
-        where: eq(participantCategories.categoryId, cat.id)
+        where: eq(participantCategories.categoryId, cat.id),
       });
-      
+
       if (pCats.length === 0) continue;
 
       const parts = await db.query.participants.findMany({
-        where: inArray(participants.id, pCats.map(p => p.participantId))
+        where: inArray(participants.id, pCats.map((p) => p.participantId)),
       });
-      const partMap = new Map(parts.map(p => [p.id, p]));
-      
+      const partMap = new Map(parts.map((p) => [p.id, p]));
+
       // Sort pCats based on participant uniqueId
       pCats.sort((a, b) => {
         const pA = partMap.get(a.participantId);
@@ -118,23 +133,29 @@ gbtAduanRouter.post("/gbt/aduan/sync-certificates", async (c) => {
         return idA.localeCompare(idB);
       });
 
+      let currentOffset = eventOffsetMap.get(eventCode) || 0;
+
       // Assign certificate numbers sequentially
       for (const pCat of pCats) {
         const p = partMap.get(pCat.participantId);
         if (!p) continue;
-        
+
         currentOffset++;
+        totalSyncedCount++;
         const seqNum = currentOffset.toString().padStart(3, "0");
         const cleanId = (p.uniqueId || "").startsWith("P-") ? p.uniqueId : `P-${p.uniqueId || ""}`;
-        const certNum = `${seqNum}/IHC/${cleanId}/IX-2026`;
-        
-        await db.update(participantCategories)
+        const certNum = `${seqNum}/${eventCode}/${cleanId}/${period}`;
+
+        await db
+          .update(participantCategories)
           .set({ certificateNumber: certNum })
           .where(eq(participantCategories.id, pCat.id));
       }
+
+      eventOffsetMap.set(eventCode, currentOffset);
     }
 
-    return c.json({ success: true, message: "Berhasil mensinkronisasi nomor sertifikat", totalSynced: currentOffset });
+    return c.json({ success: true, message: "Berhasil mensinkronisasi nomor sertifikat", totalSynced: totalSyncedCount });
   } catch (err: any) {
     console.error("Gagal sinkronisasi sertifikat:", err);
     return c.json({ success: false, message: "Terjadi kesalahan sistem" }, 500);

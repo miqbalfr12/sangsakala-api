@@ -2,7 +2,7 @@ import { join } from "path";
 import { existsSync, mkdirSync } from "fs";
 
 export async function saveBase64File(
-  folder: "scorecards" | "bukti" | "absen",
+  folder: "scorecards" | "bukti" | "absen" | "certificates",
   fileName: string,
   base64Data: string,
   mimeType: string = "image/jpeg"

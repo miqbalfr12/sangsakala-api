@@ -21,6 +21,7 @@ import { eq, and, desc, asc, sql, ilike, or, count } from "drizzle-orm";
 import Papa from "papaparse";
 import bcrypt from "bcryptjs";
 import { clearPinCache } from "../auth";
+import { saveBase64File } from "../../lib/storage";
 import { sortCategoriesCanonical } from "../../lib/categoryOrder";
 import { sendWhatsAppMessage } from "../../lib/wabot";
 import { generateBroadcastMessage } from "../../lib/broadcastTemplates";
@@ -290,4 +291,177 @@ settingsRouter.post("/settings/reset-aduan", async (c) => {
     return c.json({ success: false, message: error.message }, 500);
   }
 });
+
+// ==========================================
+// 8. KONFIGURASI E-SERTIFIKAT & PENANDATANGAN RESMI
+// ==========================================
+const defaultSelekcabCert = {
+  eventCode: "SDSG",
+  period: "X-2026",
+  bgCert: "",
+  qrLogoUrl: "/logo-fespati-garut.png",
+  signerPelaksana: {
+    name: "",
+    title: "Ketua Pelaksana",
+    event: "Scoring Day & SELEKCAB FESPATI Garut 2026",
+    date: "17 Oktober 2026",
+    logoUrl: "/logo-fespati-garut.png",
+  },
+  signerPengcab: {
+    name: "ALIF FIRMANSYAH",
+    title: "Ketua Pengcab FESPATI Garut",
+    event: "Pengurus Cabang FESPATI Kabupaten Garut",
+    date: "17 Oktober 2026",
+    logoUrl: "/logo-fespati-garut.png",
+  },
+  signerJuri: {
+    name: "",
+    title: "Komite Wasit / Juri Pertandingan",
+    event: "Bidang Perwasitan & Penjurian Selekcab Garut 2026",
+    date: "17 Oktober 2026",
+    logoUrl: "/logo-fespati-garut.png",
+  },
+};
+
+const defaultIhcCert = {
+  eventCode: "IHC",
+  period: "IX-2026",
+  bgCert: "/bg-sertifikat-ihc-01.png",
+  qrLogoUrl: "/logo-ihc.png",
+  signerPelaksana: {
+    name: "LIA NURLAELA",
+    title: "Ketua Pelaksana",
+    event: "Indonesia Horsebow Competition 2026",
+    date: "19 September 2026",
+    logoUrl: "/logo-ihc.png",
+  },
+  signerPengcab: {
+    name: "ALIF FIRMANSYAH",
+    title: "Ketua Pengcab FESPATI Garut",
+    event: "Pengurus Cabang FESPATI Kabupaten Garut",
+    date: "19 September 2026",
+    logoUrl: "/logo-fespati-garut.png",
+  },
+  signerJuri: {
+    name: "NASIR ANAS",
+    title: "Steering Commeette / Komite Wasit Pertandingan",
+    event: "Bidang Perwasitan & Penjurian IHC 2026",
+    date: "19 September 2026",
+    logoUrl: "/logo-ihc.png",
+  },
+};
+
+// GET /admin/certificate-config - Ambil konfigurasi sertifikat event
+settingsRouter.get("/certificate-config", async (c) => {
+  try {
+    const slugQuery = c.req.query("eventSlug");
+    const activeSlug = slugQuery || (await getActiveEventSlug());
+    const event = await db.query.events.findFirst({
+      where: eq(events.slug, activeSlug),
+    });
+
+    if (!event) {
+      return c.json({ success: false, message: "Event tidak ditemukan" }, 404);
+    }
+
+    const isSelekcab =
+      event.slug.includes("selekcab") || event.slug.includes("scoring-day");
+    const baseDefault = isSelekcab ? defaultSelekcabCert : defaultIhcCert;
+
+    const currentConfig = (event.config as any) || {};
+    const certConfig = {
+      ...baseDefault,
+      ...(currentConfig.certificate || {}),
+      signerPelaksana: {
+        ...baseDefault.signerPelaksana,
+        ...(currentConfig.certificate?.signerPelaksana || {}),
+      },
+      signerPengcab: {
+        ...baseDefault.signerPengcab,
+        ...(currentConfig.certificate?.signerPengcab || {}),
+      },
+      signerJuri: {
+        ...baseDefault.signerJuri,
+        ...(currentConfig.certificate?.signerJuri || {}),
+      },
+    };
+
+    return c.json({
+      success: true,
+      eventSlug: event.slug,
+      eventName: event.name,
+      certificate: certConfig,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// PATCH /admin/certificate-config - Simpan konfigurasi sertifikat event
+settingsRouter.patch("/certificate-config", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { eventSlug, certificate } = body;
+
+    const activeSlug = eventSlug || (await getActiveEventSlug());
+    const event = await db.query.events.findFirst({
+      where: eq(events.slug, activeSlug),
+    });
+
+    if (!event) {
+      return c.json({ success: false, message: "Event tidak ditemukan" }, 404);
+    }
+
+    const currentConfig = (event.config as any) || {};
+    const updatedCertificate = {
+      ...(currentConfig.certificate || {}),
+      ...certificate,
+    };
+
+    const newConfig = {
+      ...currentConfig,
+      certificate: updatedCertificate,
+    };
+
+    await db
+      .update(events)
+      .set({ config: newConfig })
+      .where(eq(events.id, event.id));
+
+    invalidateViewerCache();
+    notifyViewerRealtime();
+
+    return c.json({
+      success: true,
+      message: "Konfigurasi E-Sertifikat berhasil disimpan!",
+      certificate: updatedCertificate,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// POST /admin/certificate-upload - Upload file HD background sertifikat / logo TTD
+settingsRouter.post("/certificate-upload", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { fileBase64, fileName = "cert_asset.png", mimeType = "image/png" } = body;
+
+    if (!fileBase64) {
+      return c.json({ success: false, message: "File gambar base64 harus disertakan" }, 400);
+    }
+
+    const saved = await saveBase64File("certificates", fileName, fileBase64, mimeType);
+    return c.json({
+      success: true,
+      message: "File berhasil diunggah",
+      url: saved.relativeUrl,
+      size: saved.size,
+    });
+  } catch (error: any) {
+    console.error("❌ [Cert Upload Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
 

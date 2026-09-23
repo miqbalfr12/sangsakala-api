@@ -830,6 +830,7 @@ registerRouter.post("/dashboard-data", async (c) => {
       isFreeBypass,
       eventSlug: eventInfo?.slug || null,
       eventName: eventInfo?.name || null,
+      certificateConfig: (eventInfo?.config as any)?.certificate || null,
       participants: participantsList,
     };
 
