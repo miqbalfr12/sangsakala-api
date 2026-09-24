@@ -9,7 +9,7 @@ import {
   panitiaUsers,
   activityLogs,
 } from "../db/schema";
-import { saveBase64File } from "../lib/storage";
+import { saveBase64File, saveBinaryFile } from "../lib/storage";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyAccessToken } from "../lib/jwt";
 import bcrypt from "bcryptjs";
@@ -32,7 +32,7 @@ const uploadSchema = z.object({
   tahapan: z.string().min(1, "Tahapan wajib diisi"),
   arrowCount: z.coerce.number().default(6),
   ssId: z.string().optional(),
-  fileBase64: z.string().min(1, "Foto wajib diunggah"),
+  fileBase64: z.string().optional(),
   mimeType: z.string().default("image/jpeg"),
   fileName: z.string().default("scorecard.jpg"),
 });
@@ -54,7 +54,7 @@ async function verifyRunnerAccess(c: any, pin?: string): Promise<{ authorized: b
   if (!pin) return { authorized: false, runnerName: "", isRunnerAdmin: false };
 
   const MASTER_PIN = process.env.MASTER_PIN || "082026";
-  if (pin === MASTER_PIN || pin === "123123") {
+  if (pin === MASTER_PIN) {
     return { authorized: true, runnerName: "Runner Admin (Koreksi)", isRunnerAdmin: true };
   }
   if (pin === process.env.PIN_RUNNER) {
@@ -79,20 +79,49 @@ async function verifyRunnerAccess(c: any, pin?: string): Promise<{ authorized: b
   return { authorized: false, runnerName: "", isRunnerAdmin: false };
 }
 
-// 1. POST /queue/upload (Runner Upload Scorecard)
+// 1. POST /queue/upload (Runner Upload Scorecard - Mendukung Multipart Binary & JSON Base64)
 queueRouter.post("/upload", async (c) => {
   try {
-    const body = await c.req.json().catch(() => ({}));
-    const parseResult = uploadSchema.safeParse(body);
+    const contentType = c.req.header("content-type") || "";
+    let data: any = {};
+    let binaryBuffer: ArrayBuffer | null = null;
 
-    if (!parseResult.success) {
-      return c.json(
-        { success: false, message: "Validasi gagal", errors: parseResult.error.format() },
-        400
-      );
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await c.req.formData();
+      data.pin = formData.get("pin")?.toString();
+      data.runnerName = formData.get("runnerName")?.toString() || "Runner";
+      data.runnerRole = formData.get("runnerRole")?.toString();
+      data.targetRambahan = formData.get("targetRambahan") ? Number(formData.get("targetRambahan")) : undefined;
+      data.idPeserta = formData.get("idPeserta")?.toString() || "";
+      data.namaPeserta = formData.get("namaPeserta")?.toString() || "Peserta";
+      data.kategori = formData.get("kategori")?.toString() || "";
+      data.tahapan = formData.get("tahapan")?.toString() || "";
+      data.arrowCount = formData.get("arrowCount") ? Number(formData.get("arrowCount")) : 6;
+      data.fileName = formData.get("fileName")?.toString() || "scorecard.jpg";
+      data.mimeType = formData.get("mimeType")?.toString() || "image/jpeg";
+
+      const fileField = formData.get("file");
+      if (fileField && typeof fileField === "object" && "arrayBuffer" in fileField) {
+        binaryBuffer = await (fileField as File).arrayBuffer();
+        if ((fileField as File).type) data.mimeType = (fileField as File).type;
+        if ((fileField as File).name) data.fileName = (fileField as File).name;
+      }
+    } else {
+      const body = await c.req.json().catch(() => ({}));
+      const parseResult = uploadSchema.safeParse(body);
+
+      if (!parseResult.success) {
+        return c.json(
+          { success: false, message: "Validasi gagal", errors: parseResult.error.format() },
+          400
+        );
+      }
+      data = parseResult.data;
     }
 
-    const data = parseResult.data;
+    if (!data.idPeserta || !data.kategori || !data.tahapan || (!data.fileBase64 && !binaryBuffer)) {
+      return c.json({ success: false, message: "Parameter tidak lengkap (ID Peserta, Kategori, Tahapan, dan Foto wajib diisi)" }, 400);
+    }
 
     // Verifikasi Hak Akses
     const authCheck = await verifyRunnerAccess(c, data.pin);
@@ -142,14 +171,11 @@ queueRouter.post("/upload", async (c) => {
       participant = newParticipant;
     }
 
-    // Simpan Foto ke Disk Lokal VPS
+    // Simpan Foto ke Disk Lokal VPS (Mendukung Binary Stream maupun Base64)
     const safeFileName = `${data.idPeserta}_${data.tahapan.replace(/[^a-zA-Z0-9]/g, "_")}`;
-    const savedFile = await saveBase64File(
-      "scorecards",
-      safeFileName,
-      data.fileBase64,
-      data.mimeType
-    );
+    const savedFile = binaryBuffer
+      ? await saveBinaryFile("scorecards", safeFileName, binaryBuffer, data.mimeType)
+      : await saveBase64File("scorecards", safeFileName, data.fileBase64!, data.mimeType);
 
     // Simpan ke Tabel score_queue di PostgreSQL
     const [queueItem] = await db
@@ -194,7 +220,10 @@ queueRouter.post("/upload", async (c) => {
     const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
     fetch(`${socketUrl}/clear-cache`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
+      },
       body: JSON.stringify({ kategori: data.kategori }),
     }).catch(() => {});
 

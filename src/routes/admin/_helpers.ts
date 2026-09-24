@@ -44,7 +44,10 @@ export function notifyViewerRealtime(categorySlug?: string | null) {
   const socketUrl = process.env.SOCKET_URL || "http://localhost:3002";
   fetch(`${socketUrl}/clear-cache`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
+    },
     body: JSON.stringify({ kategori: categorySlug }),
   }).catch(() => {});
 }
@@ -54,7 +57,10 @@ export async function notifySocketLiveScore(kategoriSlug?: string) {
     const socketUrl = process.env.SOCKET_URL || process.env.INTERNAL_SOCKET_URL || "http://localhost:3002";
     await fetch(`${socketUrl}/clear-cache`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
+      },
       body: JSON.stringify({ kategori: kategoriSlug || "ALL" }),
     });
   } catch (err) {

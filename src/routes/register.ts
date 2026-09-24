@@ -11,6 +11,7 @@ import {
   aduanMatches,
 } from "../db/schema";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
+import { rateLimiter } from "../middleware/rateLimit";
 import { eq, and, or, asc, inArray, ilike } from "drizzle-orm";
 
 export const registerRouter = new Hono();
@@ -18,7 +19,13 @@ export const registerRouter = new Hono();
 const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 const DEFAULT_EVENT_SLUG = "indonesia-horsebow-competition-2026";
 
-registerRouter.post("/", async (c) => {
+const registerLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  max: 15,
+  message: "Terlalu banyak permintaan pendaftaran. Silakan coba lagi setelah 1 menit.",
+});
+
+registerRouter.post("/", registerLimiter, async (c) => {
   try {
     const data = await c.req.json().catch(() => ({}));
 

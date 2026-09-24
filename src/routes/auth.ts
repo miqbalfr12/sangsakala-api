@@ -11,6 +11,7 @@ import {
   revokeAllSessions,
 } from "../lib/jwt";
 import { requireAuth, requireRole } from "../middleware/jwt";
+import { rateLimiter } from "../middleware/rateLimit";
 import { eq } from "drizzle-orm";
 
 export const authRouter = new Hono();
@@ -151,8 +152,14 @@ const handleLogin = async (c: any) => {
   });
 };
 
-authRouter.post("/login", handleLogin);
-authRouter.post("/verify-pin", handleLogin);
+const authLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  max: 10,
+  message: "Terlalu banyak percobaan PIN. Silakan coba lagi setelah 1 menit.",
+});
+
+authRouter.post("/login", authLimiter, handleLogin);
+authRouter.post("/verify-pin", authLimiter, handleLogin);
 
 // 2. POST /auth/refresh
 authRouter.post("/refresh", async (c) => {

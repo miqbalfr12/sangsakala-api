@@ -30,3 +30,28 @@ export async function saveBase64File(
     size: buffer.length,
   };
 }
+
+export async function saveBinaryFile(
+  folder: "scorecards" | "bukti" | "absen" | "certificates",
+  fileName: string,
+  buffer: ArrayBuffer | Uint8Array,
+  mimeType: string = "image/jpeg"
+): Promise<{ filePath: string; relativeUrl: string; size: number }> {
+  const uploadDir = join(process.cwd(), "uploads", folder);
+  if (!existsSync(uploadDir)) {
+    mkdirSync(uploadDir, { recursive: true });
+  }
+
+  const ext = fileName.includes(".") ? "" : mimeType.includes("png") ? ".png" : ".jpg";
+  const cleanName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_") + ext;
+  const uniqueName = `${Date.now()}_${cleanName}`;
+  const targetPath = join(uploadDir, uniqueName);
+
+  await Bun.write(targetPath, buffer);
+
+  return {
+    filePath: targetPath,
+    relativeUrl: `/uploads/${folder}/${uniqueName}`,
+    size: buffer.byteLength,
+  };
+}
