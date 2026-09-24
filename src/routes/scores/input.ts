@@ -17,7 +17,7 @@ import { calculateRambahanScores } from "../../lib/scoring";
 import { enqueueGasSync } from "../../workers/gas-sync.worker";
 import { verifyAccessToken } from "../../lib/jwt";
 import bcrypt from "bcryptjs";
-import { eq, and, sql, desc, asc, or, inArray } from "drizzle-orm";
+import { eq, and, sql, desc, asc, or, inArray, ilike } from "drizzle-orm";
 import { buildAduanRoundsPlan } from "../../lib/aduanPlan";
 import { getActiveEvent } from "../admin/_helpers";
 import { invalidateViewerCache } from "./cache";
@@ -27,7 +27,12 @@ export const inputRouter = new Hono();
 const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 const EVENT_SLUG = "indonesia-horsebow-competition-2026";
 
-// Schema Input Skor
+// Schema Input Skor (Mendukung single rambahan atau multi-rambahan batch)
+const rambahanItemSchema = z.object({
+  rambahan: z.coerce.number().min(1),
+  scores: z.array(z.string()).min(1),
+});
+
 const inputScoreSchema = z.object({
   pin: z.string().optional(),
   queueId: z.string().optional(),
@@ -37,13 +42,221 @@ const inputScoreSchema = z.object({
   tahapan: z.string().min(1, "Tahapan wajib diisi"),
   rambahan: z.preprocess((val) => {
     if (typeof val === "number") return val;
-    if (!val) return 1;
+    if (!val) return undefined;
     const match = String(val).match(/\d+/);
-    return match ? parseInt(match[0], 10) : 1;
-  }, z.number().min(1, "Nomor rambahan wajib diisi")),
-  scores: z.array(z.string()).min(1, "Skor anak panah wajib diisi"),
+    return match ? parseInt(match[0], 10) : undefined;
+  }, z.number().min(1).optional()),
+  scores: z.array(z.string()).optional(),
+  rambahans: z.array(rambahanItemSchema).optional(),
   photoUrl: z.string().optional(),
   queueRowIndex: z.any().optional(),
+});
+
+// ========================================================
+// 1. GET /scores/participant (Ambil Matriks Seluruh Rambahan)
+// ========================================================
+inputRouter.get("/participant", async (c) => {
+  try {
+    const idPeserta = c.req.query("idPeserta") || c.req.query("id") || "";
+    const kategoriSlug = c.req.query("kategori") || "";
+    const tahapanQuery = c.req.query("tahapan") || c.req.query("tahap") || "KUALIFIKASI";
+
+    if (!idPeserta) {
+      return c.json({ success: false, message: "Parameter idPeserta wajib diisi" }, 400);
+    }
+
+    const cleanId = idPeserta.trim();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
+    let participant = await db.query.participants.findFirst({
+      where: isUuid
+        ? or(eq(participants.id, cleanId), eq(participants.uniqueId, cleanId))
+        : or(eq(participants.uniqueId, cleanId), ilike(participants.name, cleanId)),
+    });
+
+    if (!participant) {
+      return c.json({ success: false, message: `Peserta "${idPeserta}" tidak ditemukan` }, 404);
+    }
+
+    // Cari Kategori
+    let category = null;
+    if (kategoriSlug) {
+      const katClean = kategoriSlug.toLowerCase().trim();
+      const isKatUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(katClean);
+      category = await db.query.eventCategories.findFirst({
+        where: isKatUuid
+          ? eq(eventCategories.id, katClean)
+          : or(eq(eventCategories.slug, katClean), eq(eventCategories.name, kategoriSlug)),
+      });
+    }
+
+    if (!category) {
+      const pCat = await db.query.participantCategories.findFirst({
+        where: eq(participantCategories.participantId, participant.id),
+      });
+      if (pCat) {
+        category = await db.query.eventCategories.findFirst({
+          where: eq(eventCategories.id, pCat.categoryId),
+        });
+      }
+    }
+
+    if (!category) {
+      return c.json({ success: false, message: "Kategori lomba peserta tidak ditemukan" }, 404);
+    }
+
+    // Tentukan Tahap
+    const upperTahap = tahapanQuery.toUpperCase();
+    const tahap = upperTahap.includes("ELIM") ? "ELIMINASI" : "KUALIFIKASI";
+
+    // Konfigurasi dinamis
+    const numRambahan = tahap === "ELIMINASI"
+      ? (category.rambahanEliminasi || 6)
+      : (category.rambahanKualifikasi || 6);
+
+    const numArrows = tahap === "ELIMINASI"
+      ? (category.arrowEliminasi || 6)
+      : (category.arrowKualifikasi || 6);
+
+    // Ambil semua skor tersimpan
+    const records = await db.query.scoreRecords.findMany({
+      where: and(
+        eq(scoreRecords.participantId, participant.id),
+        eq(scoreRecords.categoryId, category.id),
+        eq(scoreRecords.tahap, tahap)
+      ),
+      orderBy: [asc(scoreRecords.rambahanNumber)],
+    });
+
+    const recordMap = new Map<number, typeof records[0]>();
+    for (const r of records) {
+      recordMap.set(r.rambahanNumber, r);
+    }
+
+    let cumulativeTotal = 0;
+    let totalJmlPlus = 0;
+    let totalJml6 = 0;
+    let totalJml5 = 0;
+    let firstUnfilledRambahan: number | null = null;
+
+    const rambahanList = [];
+    for (let r = 1; r <= numRambahan; r++) {
+      const rec = recordMap.get(r);
+      if (rec) {
+        cumulativeTotal += rec.total || 0;
+        totalJmlPlus += rec.jmlPlus || 0;
+        totalJml6 += rec.jml6 || 0;
+        totalJml5 += rec.jml5 || 0;
+        rambahanList.push({
+          rambahan: r,
+          scores: rec.scores || [],
+          total: rec.total || 0,
+          jmlPlus: rec.jmlPlus || 0,
+          jml6: rec.jml6 || 0,
+          jml5: rec.jml5 || 0,
+          photoUrl: rec.photoUrl || null,
+          createdAt: rec.createdAt,
+          isFilled: true,
+        });
+      } else {
+        if (firstUnfilledRambahan === null) {
+          firstUnfilledRambahan = r;
+        }
+        rambahanList.push({
+          rambahan: r,
+          scores: [],
+          total: 0,
+          jmlPlus: 0,
+          jml6: 0,
+          jml5: 0,
+          photoUrl: null,
+          createdAt: null,
+          isFilled: false,
+        });
+      }
+    }
+
+    return c.json({
+      success: true,
+      participant: {
+        id: participant.id,
+        uniqueId: participant.uniqueId,
+        name: participant.name,
+        kontingen: participant.kontingen || participant.asalSekolah || "-",
+      },
+      category: {
+        id: category.id,
+        name: category.name,
+        slug: category.slug,
+        rambahanKualifikasi: category.rambahanKualifikasi || 6,
+        rambahanEliminasi: category.rambahanEliminasi || 6,
+        arrowKualifikasi: category.arrowKualifikasi || 6,
+        arrowEliminasi: category.arrowEliminasi || 6,
+      },
+      tahap,
+      numRambahan,
+      numArrows,
+      rambahans: rambahanList,
+      cumulativeTotal,
+      totalJmlPlus,
+      totalJml6,
+      totalJml5,
+      firstUnfilledRambahan: firstUnfilledRambahan ?? 1,
+      allFilled: firstUnfilledRambahan === null,
+    });
+  } catch (err: any) {
+    console.error("❌ [Get Participant Scores Error]:", err);
+    return c.json({ success: false, message: err.message || "Internal server error" }, 500);
+  }
+});
+
+// ========================================================
+// 2. GET /scores/search-participants (Cari Peserta Koreksi)
+// ========================================================
+inputRouter.get("/search-participants", async (c) => {
+  try {
+    const q = (c.req.query("q") || "").trim();
+    if (!q || q.length < 2) {
+      return c.json({ success: true, data: [] });
+    }
+
+    const matchedParts = await db.query.participants.findMany({
+      where: or(ilike(participants.name, `%${q}%`), ilike(participants.uniqueId, `%${q}%`)),
+      limit: 15,
+    });
+
+    const partIds = matchedParts.map((p) => p.id);
+    const pCats = partIds.length > 0
+      ? await db.query.participantCategories.findMany({
+          where: inArray(participantCategories.participantId, partIds),
+        })
+      : [];
+
+    const allCats = await db.query.eventCategories.findMany();
+    const catMap = new Map<string, typeof allCats[0]>();
+    for (const cat of allCats) catMap.set(cat.id, cat);
+
+    const pCatMap = new Map<string, typeof allCats[0]>();
+    for (const pc of pCats) {
+      const c = catMap.get(pc.categoryId);
+      if (c) pCatMap.set(pc.participantId, c);
+    }
+
+    const results = matchedParts.map((p) => {
+      const cat = pCatMap.get(p.id);
+      return {
+        id: p.id,
+        uniqueId: p.uniqueId,
+        name: p.name,
+        kontingen: p.kontingen || p.asalSekolah || "-",
+        kategoriSlug: cat ? cat.slug : "",
+        kategoriNama: cat ? cat.name : "",
+      };
+    });
+
+    return c.json({ success: true, data: results });
+  } catch (err: any) {
+    return c.json({ success: false, message: err.message }, 500);
+  }
 });
 
 // Helper Verifikasi Akses Data-Entry
@@ -103,8 +316,31 @@ inputRouter.post("/input", async (c) => {
     }
     const finalDataEntryName = data.dataEntryName || authCheck.name || "Data-Entry";
 
-    // Hitung Nilai Skor Rambahan & FESPATI Tie-Breakers
-    const calc = calculateRambahanScores(data.scores);
+    // Bangun daftar rambahan yang akan diproses (mendukung single atau multi-rambahan batch)
+    const rambahansToProcess: { rambahan: number; scores: string[] }[] = [];
+    if (data.rambahans && Array.isArray(data.rambahans) && data.rambahans.length > 0) {
+      for (const item of data.rambahans) {
+        const cleanScores = (item.scores || []).map((s: any) => String(s).trim()).filter((s: string) => s !== "");
+        if (cleanScores.length > 0 && item.rambahan > 0) {
+          rambahansToProcess.push({
+            rambahan: item.rambahan,
+            scores: cleanScores,
+          });
+        }
+      }
+    } else if (data.rambahan && data.scores && Array.isArray(data.scores)) {
+      const cleanScores = data.scores.map((s: any) => String(s).trim()).filter((s: string) => s !== "");
+      if (cleanScores.length > 0) {
+        rambahansToProcess.push({
+          rambahan: data.rambahan,
+          scores: cleanScores,
+        });
+      }
+    }
+
+    if (rambahansToProcess.length === 0) {
+      return c.json({ success: false, message: "Skor anak panah wajib diisi minimal untuk 1 rambahan" }, 400);
+    }
 
     // Cari Event & Kategori
     const event = await db.query.events.findFirst({
@@ -148,33 +384,90 @@ inputRouter.post("/input", async (c) => {
       }
     }
 
-    // 1. Simpan ke Tabel score_records (Gantikan skor lama jika ini adalah koreksi/input ulang rambahan)
-    await db
-      .delete(scoreRecords)
-      .where(
-        and(
+    const rawIp = c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "";
+    const ipAddress = rawIp ? rawIp.split(",")[0]?.trim() || undefined : undefined;
+    const processedResults = [];
+
+    // 1. Simpan ke Tabel score_records & Catat Audit Log per Rambahan
+    for (const item of rambahansToProcess) {
+      const calc = calculateRambahanScores(item.scores);
+
+      // Cek apakah skor untuk rambahan ini sudah pernah ada sebelumnya
+      const existingRecord = await db.query.scoreRecords.findFirst({
+        where: and(
           eq(scoreRecords.participantId, participant.id),
           eq(scoreRecords.categoryId, category.id),
           eq(scoreRecords.tahap, tahap),
-          eq(scoreRecords.rambahanNumber, data.rambahan)
-        )
-      );
+          eq(scoreRecords.rambahanNumber, item.rambahan)
+        ),
+      });
 
-    await db.insert(scoreRecords).values({
-      participantId: participant.id,
-      eventId: event.id,
-      categoryId: category.id,
-      tahap,
-      rambahanNumber: data.rambahan,
-      scores: data.scores,
-      total: calc.total,
-      jml5: calc.jml5,
-      jml6: calc.jml6,
-      jmlPlus: calc.jmlPlus,
-      photoUrl: data.photoUrl,
-    });
+      const isEdit = !!existingRecord;
+
+      // Hapus skor lama jika ada
+      await db
+        .delete(scoreRecords)
+        .where(
+          and(
+            eq(scoreRecords.participantId, participant.id),
+            eq(scoreRecords.categoryId, category.id),
+            eq(scoreRecords.tahap, tahap),
+            eq(scoreRecords.rambahanNumber, item.rambahan)
+          )
+        );
+
+      // Simpan record baru
+      await db.insert(scoreRecords).values({
+        participantId: participant.id,
+        eventId: event.id,
+        categoryId: category.id,
+        tahap,
+        rambahanNumber: item.rambahan,
+        scores: item.scores,
+        total: calc.total,
+        jml5: calc.jml5,
+        jml6: calc.jml6,
+        jmlPlus: calc.jmlPlus,
+        photoUrl: data.photoUrl,
+      });
+
+      // Audit Log Activity (Diferensiasi input_score vs edit_score)
+      await db.insert(activityLogs).values({
+        action: isEdit ? "edit_score" : "input_score",
+        userName: finalDataEntryName,
+        ipAddress,
+        detail: {
+          idPeserta: data.idPeserta,
+          namaPeserta: participant.name,
+          kategori: category.slug,
+          tahap,
+          tahapan: data.tahapan,
+          rambahan: item.rambahan,
+          isEdit,
+          previousScores: existingRecord?.scores || null,
+          previousTotal: existingRecord?.total || null,
+          newScores: item.scores,
+          newTotal: calc.total,
+          jmlPlus: calc.jmlPlus,
+          jml6: calc.jml6,
+          jml5: calc.jml5,
+          enteredBy: finalDataEntryName,
+        },
+      });
+
+      processedResults.push({
+        rambahan: item.rambahan,
+        scores: item.scores,
+        total: calc.total,
+        jmlPlus: calc.jmlPlus,
+        jml6: calc.jml6,
+        jml5: calc.jml5,
+        isEdit,
+      });
+    }
 
     // 2. Update Status di Tabel score_queue (Menjadi DONE)
+    const primaryResult = processedResults[0];
     let updatedQueue = false;
     if (data.queueId) {
       const result = await db
@@ -182,11 +475,11 @@ inputRouter.post("/input", async (c) => {
         .set({
           status: "DONE",
           dataEntryName: finalDataEntryName,
-          scores: data.scores,
-          totalRambahan: calc.total,
-          jmlPlus: calc.jmlPlus,
-          jml6: calc.jml6,
-          jml5: calc.jml5,
+          scores: primaryResult?.scores || [],
+          totalRambahan: primaryResult?.total || 0,
+          jmlPlus: primaryResult?.jmlPlus || 0,
+          jml6: primaryResult?.jml6 || 0,
+          jml5: primaryResult?.jml5 || 0,
           completedAt: new Date(),
         })
         .where(eq(scoreQueue.id, data.queueId))
@@ -204,40 +497,25 @@ inputRouter.post("/input", async (c) => {
         orderBy: [asc(scoreQueue.createdAt)],
       });
 
-      // Cari yang paling relevan dengan tahapan dan nomor rambahan jika ada
-      let targetQueue = matchingQueues.find((q) =>
-        q.tahapan.toUpperCase().includes(data.tahapan.toUpperCase()) &&
-        q.tahapan.replace(/\D/g, "").includes(String(data.rambahan))
-      );
-      if (!targetQueue) {
-        targetQueue = matchingQueues.find((q) =>
-          q.tahapan.toUpperCase().includes(data.tahapan.toUpperCase())
-        );
-      }
-      if (!targetQueue && matchingQueues.length > 0) {
-        targetQueue = matchingQueues[0];
-      }
-
-      if (targetQueue) {
+      if (matchingQueues.length > 0) {
         await db
           .update(scoreQueue)
           .set({
             status: "DONE",
             dataEntryName: finalDataEntryName,
-            scores: data.scores,
-            totalRambahan: calc.total,
-            jmlPlus: calc.jmlPlus,
-            jml6: calc.jml6,
-            jml5: calc.jml5,
+            scores: primaryResult?.scores || [],
+            totalRambahan: primaryResult?.total || 0,
+            jmlPlus: primaryResult?.jmlPlus || 0,
+            jml6: primaryResult?.jml6 || 0,
+            jml5: primaryResult?.jml5 || 0,
             completedAt: new Date(),
           })
-          .where(eq(scoreQueue.id, targetQueue.id));
+          .where(eq(scoreQueue.id, matchingQueues[0]!.id));
       }
     }
 
     // 3. Update / Recalculate Klasemen (Rankings) atau Aduan Matches
     if (aduanRoundName) {
-      // Find the aduan match for this participant in this round
       const activeMatch = await db.query.aduanMatches.findFirst({
         where: and(
           eq(aduanMatches.categoryId, category.id),
@@ -250,7 +528,6 @@ inputRouter.post("/input", async (c) => {
       });
 
       if (activeMatch) {
-        // Calculate total score for this participant in this round from scoreRecords
         const agg = await db.select({ total: sql<number>`SUM(${scoreRecords.total})::int` })
           .from(scoreRecords)
           .where(and(
@@ -272,7 +549,6 @@ inputRouter.post("/input", async (c) => {
           finalScoreB = newTotal;
         }
 
-        // --- Auto-advance Aduan winner fully reactively ---
         if (activeMatch.participantAId && activeMatch.participantBId) {
           if (finalScoreA > finalScoreB) {
             updateData.winnerId = activeMatch.participantAId;
@@ -281,7 +557,6 @@ inputRouter.post("/input", async (c) => {
             updateData.winnerId = activeMatch.participantBId;
             updateData.status = "DONE";
           } else {
-            // Tied (Seri), wait for more rambahan or shoot-off
             updateData.winnerId = null;
             updateData.status = "PENDING";
           }
@@ -296,27 +571,7 @@ inputRouter.post("/input", async (c) => {
     // 🚀 Invalidate Cache In-Memory API secara instan saat data entry/runner memasukkan skor baru
     invalidateViewerCache(category.slug);
 
-    // 4. Antrekan Dual-Write ke Google Sheets (Background)
-    // BYPASS: Jangan sinkronkan ke Master Spreadsheet live jika kategori simulasi/demo lokal
-    if (category.slug !== "demo-template") {
-      enqueueGasSync("input-score", {
-        action: "input-score",
-        isMaster: true,
-        spreadsheetId: MASTER_SPREADSHEET_ID,
-        dataEntryName: finalDataEntryName,
-        queueRowIndex: data.queueRowIndex,
-        idPeserta: data.idPeserta,
-        kategori: data.kategori,
-        tahapan: data.tahapan,
-        rambahan: data.rambahan,
-        scores: data.scores,
-        photoUrl: data.photoUrl,
-      }).catch((err) => console.warn("⚠️ [Score] Enqueue GAS error:", err));
-    } else {
-      console.log(`🔒 [Score Sandbox] Input skor untuk ${data.idPeserta} (${category.name}) disimpan lokal, GAS sync di-bypass.`);
-    }
-
-    // Beritahu Socket Server untuk pre-warm & refresh cache livescore
+    // 4. Beritahu Socket Server untuk pre-warm & refresh cache livescore
     const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
     fetch(`${socketUrl}/clear-cache`, {
       method: "POST",
@@ -327,36 +582,11 @@ inputRouter.post("/input", async (c) => {
       body: JSON.stringify({ kategori: data.kategori }),
     }).catch(() => {});
 
-    // Audit Log Input Skor
-    const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
-    await db.insert(activityLogs).values({
-      action: "input_score",
-      userName: finalDataEntryName,
-      ipAddress,
-      detail: {
-        idPeserta: data.idPeserta,
-        kategori: data.kategori,
-        tahapan: data.tahapan,
-        rambahan: data.rambahan,
-        scores: data.scores,
-        totalRambahan: calc.total,
-        jmlPlus: calc.jmlPlus,
-        jml6: calc.jml6,
-        jml5: calc.jml5,
-        enteredBy: finalDataEntryName,
-      },
-    });
-
     return c.json({
       success: true,
       message: "Skor berhasil disimpan dan klasemen diperbarui",
-      totalRambahan: calc.total,
-      rincian: {
-        total: calc.total,
-        jmlPlus: calc.jmlPlus,
-        jml6: calc.jml6,
-        jml5: calc.jml5,
-      },
+      processedRambahans: processedResults,
+      totalRambahan: primaryResult?.total || 0,
     });
   } catch (error: any) {
     console.error("❌ [Score Input Error]:", error);

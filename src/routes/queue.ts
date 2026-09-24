@@ -25,7 +25,7 @@ const uploadSchema = z.object({
   pin: z.string().optional(),
   runnerName: z.string().default("Runner"),
   runnerRole: z.string().optional(), // 'runner_admin' | 'runner'
-  targetRambahan: z.coerce.number().optional(), // Rambahan khusus yang dikoreksi admin
+  targetRambahan: z.union([z.coerce.number(), z.string()]).optional(), // Rambahan khusus yang dikoreksi admin atau 'ALL'
   idPeserta: z.string().min(1, "ID Peserta wajib diisi"),
   namaPeserta: z.string().default("Peserta"),
   kategori: z.string().min(1, "Kategori wajib diisi"),
@@ -238,6 +238,8 @@ queueRouter.post("/upload", async (c) => {
         namaPeserta: data.namaPeserta,
         kategori: data.kategori,
         tahapan: data.tahapan,
+        targetRambahan: data.targetRambahan,
+        runnerRole: authCheck.isRunnerAdmin ? "runner_admin" : (data.runnerRole || "runner"),
         arrowCount: data.arrowCount,
         photoUrl: savedFile.relativeUrl,
       },
@@ -303,6 +305,15 @@ queueRouter.get("/", async (c) => {
 
       const isRunnerAdmin = (item.runnerName || "").toLowerCase().includes("admin") || (item.runnerName || "").toLowerCase().includes("koreksi");
 
+      let itemTargetRambahan: number | "ALL" | null = null;
+      const lowerTahapan = (item.tahapan || "").toLowerCase();
+      if (lowerTahapan.includes("cek semua") || lowerTahapan.includes("periksa semua") || lowerTahapan.includes("all")) {
+        itemTargetRambahan = "ALL";
+      } else if (isRunnerAdmin) {
+        const match = lowerTahapan.match(/rambahan\s*(\d+)/i) || lowerTahapan.match(/r(\d+)/i);
+        if (match) itemTargetRambahan = parseInt(match[1], 10);
+      }
+
       return {
         id: item.id,
         queueId: item.id,
@@ -325,6 +336,8 @@ queueRouter.get("/", async (c) => {
         "Total Rambahan": item.totalRambahan || 0,
         "IsRunnerAdmin": isRunnerAdmin,
         "RunnerRole": isRunnerAdmin ? "runner_admin" : "runner",
+        "TargetRambahan": itemTargetRambahan,
+        targetRambahan: itemTargetRambahan,
 
         // 2. Format Modern camelCase
         participantId: item.participantId,
