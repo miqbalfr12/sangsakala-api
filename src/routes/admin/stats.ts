@@ -106,6 +106,13 @@ statsRouter.get("/stats", async (c) => {
 
     return c.json({
       success: true,
+      activeEvent: activeEvent
+        ? {
+            id: activeEvent.id,
+            slug: activeEvent.slug,
+            name: activeEvent.name,
+          }
+        : null,
       stats: {
         totalParticipants: Number(totalParticipants[0]?.count || 0),
         totalLunas: Number(totalLunas[0]?.count || 0),

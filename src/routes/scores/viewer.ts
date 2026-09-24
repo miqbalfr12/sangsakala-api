@@ -15,6 +15,7 @@ import { sortCategoriesCanonical } from "../../lib/categoryOrder";
 import { buildAduanRoundsPlan } from "../../lib/aduanPlan";
 import { viewerCache, VIEWER_CACHE_TTL } from "./cache";
 import { SingleFlight } from "../../lib/singleFlight";
+import { getActiveEvent } from "../admin/_helpers";
 
 const viewerSingleFlight = new SingleFlight<any>();
 
@@ -34,8 +35,12 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
       });
     }
+    if (!targetEvent) {
+      targetEvent = await getActiveEvent();
+    }
 
-    const cacheKey = targetEvent ? `${targetEvent.slug}:${slugKey}` : slugKey;
+    const finalEventSlug = targetEvent?.slug || "default";
+    const cacheKey = `${finalEventSlug}:${slugKey}`;
     const cached = viewerCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < VIEWER_CACHE_TTL) {
       return c.json(cached.data);
@@ -49,13 +54,23 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       }
 
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categorySlug);
-      const category = await db.query.eventCategories.findFirst({
-        where: isUuid
-          ? eq(eventCategories.id, categorySlug)
-          : targetEvent
-            ? and(eq(eventCategories.slug, categorySlug), eq(eventCategories.eventId, targetEvent.id))
-            : eq(eventCategories.slug, categorySlug),
-      });
+      let category = null;
+      if (isUuid) {
+        category = await db.query.eventCategories.findFirst({
+          where: eq(eventCategories.id, categorySlug),
+        });
+      } else if (targetEvent) {
+        category = await db.query.eventCategories.findFirst({
+          where: and(eq(eventCategories.slug, categorySlug), eq(eventCategories.eventId, targetEvent.id)),
+        });
+      }
+
+      // Fallback jika tidak ditemukan dengan event filter
+      if (!category) {
+        category = await db.query.eventCategories.findFirst({
+          where: eq(eventCategories.slug, categorySlug),
+        });
+      }
 
       if (!category) {
         return null;

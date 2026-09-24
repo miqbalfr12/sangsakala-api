@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { db } from "../../db";
 import {
+  events,
   eventCategories,
   participants,
   participantCategories,
@@ -8,7 +9,7 @@ import {
 } from "../../db/schema";
 import { eq, and, asc, inArray } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../../lib/categoryOrder";
-import { getActiveEvent } from "../admin/_helpers";
+import { getActiveEvent, isUUID } from "../admin/_helpers";
 
 export const stagesRouter = new Hono();
 
@@ -16,18 +17,37 @@ stagesRouter.get("/rankings/:categoryId", async (c) => {
   try {
     const categoryId = c.req.param("categoryId");
     const tahap = c.req.query("tahap") || "KUALIFIKASI";
+    const eventParam = c.req.query("event") || c.req.query("eventSlug");
 
-    // Cari kategori berdasarkan UUID atau slug
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categoryId);
+    // Cari kategori berdasarkan UUID atau slug (Multi-Event Aware)
+    const isUuid = isUUID(categoryId);
     let category;
     if (isUuid) {
       category = await db.query.eventCategories.findFirst({
         where: eq(eventCategories.id, categoryId),
       });
     } else {
-      category = await db.query.eventCategories.findFirst({
-        where: eq(eventCategories.slug, categoryId),
-      });
+      let targetEvent: any = null;
+      if (eventParam) {
+        const isEvUuid = isUUID(eventParam);
+        targetEvent = await db.query.events.findFirst({
+          where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+        });
+      }
+      if (!targetEvent) {
+        targetEvent = await getActiveEvent();
+      }
+
+      if (targetEvent) {
+        category = await db.query.eventCategories.findFirst({
+          where: and(eq(eventCategories.slug, categoryId), eq(eventCategories.eventId, targetEvent.id)),
+        });
+      }
+      if (!category) {
+        category = await db.query.eventCategories.findFirst({
+          where: eq(eventCategories.slug, categoryId),
+        });
+      }
     }
 
     if (!category) {

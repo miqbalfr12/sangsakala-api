@@ -14,15 +14,17 @@ import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyAccessToken } from "../lib/jwt";
 import bcrypt from "bcryptjs";
 import { eq, and, desc, asc } from "drizzle-orm";
+import { getActiveEvent, getActiveEventSlug, isUUID } from "./admin/_helpers";
 
 export const queueRouter = new Hono();
 
 const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
-const EVENT_SLUG = "indonesia-horsebow-competition-2026";
 
 // Schema Upload Runner
 const uploadSchema = z.object({
   pin: z.string().optional(),
+  eventSlug: z.string().optional(),
+  eventId: z.string().optional(),
   runnerName: z.string().default("Runner"),
   runnerRole: z.string().optional(), // 'runner_admin' | 'runner'
   targetRambahan: z.union([z.coerce.number(), z.string()]).optional(), // Rambahan khusus yang dikoreksi admin atau 'ALL'
@@ -133,10 +135,18 @@ queueRouter.post("/upload", async (c) => {
       finalRunnerName = `${finalRunnerName} (Admin Runner)`;
     }
 
-    // Cari Event & Kategori
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, EVENT_SLUG),
-    });
+    // Cari Event secara dinamis (Multi-Event Aware)
+    const eventParam = data.eventSlug || data.eventId || c.req.query("event") || c.req.query("eventSlug");
+    let event: any = null;
+    if (eventParam) {
+      const isEvUuid = isUUID(eventParam);
+      event = await db.query.events.findFirst({
+        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+      });
+    }
+    if (!event) {
+      event = await getActiveEvent();
+    }
     if (!event) {
       return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 500);
     }
@@ -152,9 +162,9 @@ queueRouter.post("/upload", async (c) => {
       });
     }
 
-    // Cari Peserta berdasarkan uniqueId (ID Peserta)
+    // Cari Peserta berdasarkan uniqueId (ID Peserta) khusus di event ini
     let participant = await db.query.participants.findFirst({
-      where: eq(participants.uniqueId, data.idPeserta),
+      where: and(eq(participants.uniqueId, data.idPeserta), eq(participants.eventId, event.id)),
     });
 
     // Jika peserta belum ada (peserta baru/dadakan), buat placeholder agar tidak gagal
@@ -263,28 +273,60 @@ queueRouter.get("/", async (c) => {
   try {
     const statusParam = c.req.query("status") || "PENDING";
     const kategoriParam = c.req.query("kategori");
+    const eventParam = c.req.query("event") || c.req.query("eventSlug");
 
-    let queryCondition = undefined;
+    let targetEvent: any = null;
+    if (eventParam && eventParam !== "ALL") {
+      const isEvUuid = isUUID(eventParam);
+      targetEvent = await db.query.events.findFirst({
+        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+      });
+    }
+    if (!targetEvent && eventParam !== "ALL") {
+      targetEvent = await getActiveEvent();
+    }
+
+    const conditions: any[] = [];
     if (statusParam !== "ALL") {
-      queryCondition = eq(scoreQueue.status, statusParam);
+      conditions.push(eq(scoreQueue.status, statusParam));
+    }
+    if (targetEvent) {
+      conditions.push(eq(scoreQueue.eventId, targetEvent.id));
+    }
+    if (kategoriParam) {
+      const isKatUuid = isUUID(kategoriParam);
+      let cat = null;
+      if (isKatUuid) {
+        cat = await db.query.eventCategories.findFirst({ where: eq(eventCategories.id, kategoriParam) });
+      } else if (targetEvent) {
+        cat = await db.query.eventCategories.findFirst({
+          where: and(eq(eventCategories.slug, kategoriParam.toLowerCase().trim()), eq(eventCategories.eventId, targetEvent.id)),
+        });
+      }
+      if (cat) {
+        conditions.push(eq(scoreQueue.categoryId, cat.id));
+      }
     }
 
     const items = await db.query.scoreQueue.findMany({
-      where: queryCondition,
+      where: conditions.length > 0 ? and(...conditions) : undefined,
       orderBy: [asc(scoreQueue.createdAt)], // FIFO: yang masuk duluan diproses duluan
-      with: {
-        // Jika butuh relasi kategori / peserta
-      },
     });
 
-    // Ambil info kategori & peserta untuk mapping
-    const allCategories = await db.query.eventCategories.findMany();
+    // Ambil info kategori & peserta HANYA untuk event ini agar akurat & hemat memori
+    const catConditions = targetEvent ? eq(eventCategories.eventId, targetEvent.id) : undefined;
+    const allCategories = await db.query.eventCategories.findMany({
+      where: catConditions,
+    });
     const catMap = new Map<string, typeof allCategories[0]>();
     for (const cat of allCategories) {
       catMap.set(cat.id, cat);
     }
 
-    const allParticipants = await db.query.participants.findMany();
+    const partConditions = targetEvent ? eq(participants.eventId, targetEvent.id) : undefined;
+    const allParticipants = await db.query.participants.findMany({
+      where: partConditions,
+    });
     const pMap = new Map<string, typeof allParticipants[0]>();
     for (const p of allParticipants) {
       pMap.set(p.id, p);

@@ -19,13 +19,12 @@ import { verifyAccessToken } from "../../lib/jwt";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, desc, asc, or, inArray, ilike } from "drizzle-orm";
 import { buildAduanRoundsPlan } from "../../lib/aduanPlan";
-import { getActiveEvent } from "../admin/_helpers";
+import { getActiveEvent, isUUID } from "../admin/_helpers";
 import { invalidateViewerCache } from "./cache";
 
 export const inputRouter = new Hono();
 
 const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
-const EVENT_SLUG = "indonesia-horsebow-competition-2026";
 
 // Schema Input Skor (Mendukung single rambahan atau multi-rambahan batch)
 const rambahanItemSchema = z.object({
@@ -65,12 +64,31 @@ inputRouter.get("/participant", async (c) => {
       return c.json({ success: false, message: "Parameter idPeserta wajib diisi" }, 400);
     }
 
+    const eventParam = c.req.query("event") || c.req.query("eventSlug");
+    let targetEvent: any = null;
+    if (eventParam) {
+      const isEvUuid = isUUID(eventParam);
+      targetEvent = await db.query.events.findFirst({
+        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+      });
+    }
+    if (!targetEvent) {
+      targetEvent = await getActiveEvent();
+    }
+
     const cleanId = idPeserta.trim();
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
-    let participant = await db.query.participants.findFirst({
-      where: isUuid
+    const isUuid = isUUID(cleanId);
+    const partConditions = [
+      isUuid
         ? or(eq(participants.id, cleanId), eq(participants.uniqueId, cleanId))
         : or(eq(participants.uniqueId, cleanId), ilike(participants.name, cleanId)),
+    ];
+    if (targetEvent) {
+      partConditions.push(eq(participants.eventId, targetEvent.id));
+    }
+
+    let participant = await db.query.participants.findFirst({
+      where: and(...partConditions),
     });
 
     if (!participant) {
@@ -342,10 +360,18 @@ inputRouter.post("/input", async (c) => {
       return c.json({ success: false, message: "Skor anak panah wajib diisi minimal untuk 1 rambahan" }, 400);
     }
 
-    // Cari Event & Kategori
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, EVENT_SLUG),
-    });
+    // Cari Event & Kategori secara dinamis (Multi-Event Aware)
+    const eventParam = (body as any)?.eventSlug || (body as any)?.eventId || c.req.query("event") || c.req.query("eventSlug");
+    let event: any = null;
+    if (eventParam) {
+      const isEvUuid = isUUID(eventParam);
+      event = await db.query.events.findFirst({
+        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+      });
+    }
+    if (!event) {
+      event = await getActiveEvent();
+    }
     if (!event) {
       return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 500);
     }
@@ -363,12 +389,12 @@ inputRouter.post("/input", async (c) => {
       return c.json({ success: false, message: `Kategori "${data.kategori}" tidak ditemukan` }, 404);
     }
 
-    // Cari Peserta
+    // Cari Peserta khusus di event ini
     let participant = await db.query.participants.findFirst({
-      where: eq(participants.uniqueId, data.idPeserta),
+      where: and(eq(participants.uniqueId, data.idPeserta), eq(participants.eventId, event.id)),
     });
     if (!participant) {
-      return c.json({ success: false, message: `Peserta "${data.idPeserta}" tidak ditemukan` }, 404);
+      return c.json({ success: false, message: `Peserta "${data.idPeserta}" tidak ditemukan pada event ini` }, 404);
     }
 
     // Tentukan Tahap (KUALIFIKASI / ELIMINASI / ADUAN)
