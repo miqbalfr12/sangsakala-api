@@ -54,29 +54,58 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       }
 
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categorySlug);
-      let category = null;
+      let category: any = null;
+
       if (isUuid) {
-        category = await db.query.eventCategories.findFirst({
-          where: eq(eventCategories.id, categorySlug),
-        });
+        if (targetEvent) {
+          category = await db.query.eventCategories.findFirst({
+            where: and(eq(eventCategories.id, categorySlug), eq(eventCategories.eventId, targetEvent.id)),
+          });
+          // Jika UUID dari event lain tetapi targetEvent ditentukan, cari kategori dengan slug sama di targetEvent
+          if (!category) {
+            const foreignCat = await db.query.eventCategories.findFirst({
+              where: eq(eventCategories.id, categorySlug),
+            });
+            if (foreignCat) {
+              category = await db.query.eventCategories.findFirst({
+                where: and(eq(eventCategories.slug, foreignCat.slug), eq(eventCategories.eventId, targetEvent.id)),
+              });
+            }
+          }
+        } else {
+          category = await db.query.eventCategories.findFirst({
+            where: eq(eventCategories.id, categorySlug),
+          });
+        }
       } else if (targetEvent) {
         category = await db.query.eventCategories.findFirst({
           where: and(eq(eventCategories.slug, categorySlug), eq(eventCategories.eventId, targetEvent.id)),
         });
       }
 
-      // Fallback jika tidak ditemukan dengan event filter
-      if (!category) {
+      // Fallback jika tidak ditemukan dengan event filter dan tidak ada targetEvent
+      if (!category && !targetEvent) {
         category = await db.query.eventCategories.findFirst({
           where: eq(eventCategories.slug, categorySlug),
         });
+      }
+
+      // Jika targetEvent ada tapi categorySlug tidak cocok, ambil kategori pertama di targetEvent agar tidak bocor ke event lain
+      if (!category && targetEvent) {
+        const fallbackCats = await db.query.eventCategories.findMany({
+          where: and(eq(eventCategories.eventId, targetEvent.id), eq(eventCategories.isOfficial, false)),
+        });
+        const sortedFallbacks = sortCategoriesCanonical(fallbackCats);
+        if (sortedFallbacks.length > 0) {
+          category = sortedFallbacks[0];
+        }
       }
 
       if (!category) {
         return null;
       }
 
-      if (!targetEvent || targetEvent.id !== category.eventId) {
+      if (!targetEvent) {
         targetEvent = await db.query.events.findFirst({
           where: eq(events.id, category.eventId),
         });

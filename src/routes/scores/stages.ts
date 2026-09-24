@@ -19,35 +19,51 @@ stagesRouter.get("/rankings/:categoryId", async (c) => {
     const tahap = c.req.query("tahap") || "KUALIFIKASI";
     const eventParam = c.req.query("event") || c.req.query("eventSlug");
 
+    let targetEvent: any = null;
+    if (eventParam) {
+      const isEvUuid = isUUID(eventParam);
+      targetEvent = await db.query.events.findFirst({
+        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+      });
+    }
+    if (!targetEvent) {
+      targetEvent = await getActiveEvent();
+    }
+
     // Cari kategori berdasarkan UUID atau slug (Multi-Event Aware)
     const isUuid = isUUID(categoryId);
-    let category;
-    if (isUuid) {
-      category = await db.query.eventCategories.findFirst({
-        where: eq(eventCategories.id, categoryId),
-      });
-    } else {
-      let targetEvent: any = null;
-      if (eventParam) {
-        const isEvUuid = isUUID(eventParam);
-        targetEvent = await db.query.events.findFirst({
-          where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
-        });
-      }
-      if (!targetEvent) {
-        targetEvent = await getActiveEvent();
-      }
+    let category: any = null;
 
+    if (isUuid) {
       if (targetEvent) {
         category = await db.query.eventCategories.findFirst({
-          where: and(eq(eventCategories.slug, categoryId), eq(eventCategories.eventId, targetEvent.id)),
+          where: and(eq(eventCategories.id, categoryId), eq(eventCategories.eventId, targetEvent.id)),
         });
-      }
-      if (!category) {
+        if (!category) {
+          const foreignCat = await db.query.eventCategories.findFirst({
+            where: eq(eventCategories.id, categoryId),
+          });
+          if (foreignCat) {
+            category = await db.query.eventCategories.findFirst({
+              where: and(eq(eventCategories.slug, foreignCat.slug), eq(eventCategories.eventId, targetEvent.id)),
+            });
+          }
+        }
+      } else {
         category = await db.query.eventCategories.findFirst({
-          where: eq(eventCategories.slug, categoryId),
+          where: eq(eventCategories.id, categoryId),
         });
       }
+    } else if (targetEvent) {
+      category = await db.query.eventCategories.findFirst({
+        where: and(eq(eventCategories.slug, categoryId), eq(eventCategories.eventId, targetEvent.id)),
+      });
+    }
+
+    if (!category && !targetEvent) {
+      category = await db.query.eventCategories.findFirst({
+        where: eq(eventCategories.slug, categoryId),
+      });
     }
 
     if (!category) {
