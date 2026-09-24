@@ -1,38 +1,63 @@
-export function getCategoryOrderRank(cat: any): number {
-  if (!cat) return 50;
-  const s = (cat.slug || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  const n = (cat.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export function getCategoryOrderRank(catOrVal: any): number {
+  if (!catOrVal) return 50;
+  let s = "";
+  let n = "";
+  if (typeof catOrVal === "string") {
+    s = catOrVal.toLowerCase().replace(/[^a-z0-9]/g, "");
+    n = s;
+  } else {
+    s = (catOrVal.slug || catOrVal.key || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    n = (catOrVal.name || catOrVal.nama || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  }
+
+  const isPutra = s.includes("pa") || s.includes("putra") || n.includes("putra") || n.includes("pa");
+  const isPutri = s.includes("pi") || s.includes("putri") || n.includes("putri") || n.includes("pi");
 
   // 1. U9 Putra (U9PA)
-  if (s.includes("u9pa") || (n.includes("u9") && (n.includes("putra") || n.includes("pa")))) return 1;
+  if ((s.includes("u9") || n.includes("u9")) && isPutra) return 1;
   // 2. U9 Putri (U9PI)
-  if (s.includes("u9pi") || (n.includes("u9") && (n.includes("putri") || n.includes("pi")))) return 2;
+  if ((s.includes("u9") || n.includes("u9")) && isPutri) return 2;
 
   // 3. U12 Putra (U12PA)
-  if (s.includes("u12pa") || (n.includes("u12") && (n.includes("putra") || n.includes("pa")))) return 3;
+  if ((s.includes("u12") || n.includes("u12")) && isPutra) return 3;
   // 4. U12 Putri (U12PI)
-  if (s.includes("u12pi") || (n.includes("u12") && (n.includes("putri") || n.includes("pi")))) return 4;
+  if ((s.includes("u12") || n.includes("u12")) && isPutri) return 4;
 
   // 5. U15 Putra (U15PA)
-  if (s.includes("u15pa") || (n.includes("u15") && (n.includes("putra") || n.includes("pa")))) return 5;
+  if ((s.includes("u15") || n.includes("u15")) && isPutra) return 5;
   // 6. U15 Putri (U15PI)
-  if (s.includes("u15pi") || (n.includes("u15") && (n.includes("putri") || n.includes("pi")))) return 6;
+  if ((s.includes("u15") || n.includes("u15")) && isPutri) return 6;
 
-  // 7. Dewasa Putra (DWSPA)
-  if (
-    s.includes("dewasapa") ||
-    s.includes("dwspa") ||
-    ((n.includes("dewasa") || n.includes("dws")) && (n.includes("putra") || n.includes("pa")))
-  )
-    return 7;
+  // 7. U18 Putra (U18PA)
+  if ((s.includes("u18") || n.includes("u18")) && isPutra) return 7;
+  // 8. U18 Putri (U18PI)
+  if ((s.includes("u18") || n.includes("u18")) && isPutri) return 8;
 
-  // 8. Dewasa Putri (DWSPI)
+  // 9. Dewasa Putra (DWSPA) (non-jemparing)
   if (
-    s.includes("dewasapi") ||
-    s.includes("dwspi") ||
-    ((n.includes("dewasa") || n.includes("dws")) && (n.includes("putri") || n.includes("pi")))
+    !s.includes("jemparing") &&
+    !n.includes("jemparing") &&
+    (s.includes("dewasapa") ||
+      s.includes("dwspa") ||
+      ((n.includes("dewasa") || n.includes("dws")) && isPutra))
   )
-    return 8;
+    return 9;
+
+  // 10. Dewasa Putri (DWSPI) (non-jemparing)
+  if (
+    !s.includes("jemparing") &&
+    !n.includes("jemparing") &&
+    (s.includes("dewasapi") ||
+      s.includes("dwspi") ||
+      ((n.includes("dewasa") || n.includes("dws")) && isPutri))
+  )
+    return 10;
+
+  // 11. Dewasa Jemparing Putra
+  if ((s.includes("jemparing") || n.includes("jemparing")) && isPutra) return 11;
+
+  // 12. Dewasa Jemparing Putri
+  if ((s.includes("jemparing") || n.includes("jemparing")) && isPutri) return 12;
 
   // Official / Pendamping
   if (s.includes("official") || n.includes("official")) return 99;

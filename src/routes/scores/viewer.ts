@@ -76,6 +76,12 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         return null;
       }
 
+      if (!targetEvent || targetEvent.id !== category.eventId) {
+        targetEvent = await db.query.events.findFirst({
+          where: eq(events.id, category.eventId),
+        });
+      }
+
     // 1. Ambil seluruh kategori lomba untuk CategorySwitcher (HANYA milik event yang sama, urut kanonikal)
     const rawCategories = await db.query.eventCategories.findMany({
       where: and(
@@ -689,6 +695,16 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
 
     const responseData = {
       success: true,
+      event: targetEvent
+        ? {
+            id: targetEvent.id,
+            slug: targetEvent.slug,
+            name: targetEvent.name,
+            venue: targetEvent.venue,
+            dateStart: targetEvent.dateStart,
+            dateEnd: targetEvent.dateEnd,
+          }
+        : null,
       category: {
         id: category.id,
         slug: category.slug,
