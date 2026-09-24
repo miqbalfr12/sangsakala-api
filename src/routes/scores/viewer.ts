@@ -14,6 +14,9 @@ import { eq, and, asc, or, inArray } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../../lib/categoryOrder";
 import { buildAduanRoundsPlan } from "../../lib/aduanPlan";
 import { viewerCache, VIEWER_CACHE_TTL } from "./cache";
+import { SingleFlight } from "../../lib/singleFlight";
+
+const viewerSingleFlight = new SingleFlight<any>();
 
 export const viewerRouter = new Hono();
 
@@ -38,18 +41,25 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       return c.json(cached.data);
     }
 
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categorySlug);
-    const category = await db.query.eventCategories.findFirst({
-      where: isUuid
-        ? eq(eventCategories.id, categorySlug)
-        : targetEvent
-          ? and(eq(eventCategories.slug, categorySlug), eq(eventCategories.eventId, targetEvent.id))
-          : eq(eventCategories.slug, categorySlug),
-    });
+    // 🚀 SingleFlight: Dedup concurrent requests ke PostgreSQL
+    const responseData = await viewerSingleFlight.do(cacheKey, async () => {
+      const freshCached = viewerCache.get(cacheKey);
+      if (freshCached && Date.now() - freshCached.timestamp < VIEWER_CACHE_TTL) {
+        return freshCached.data;
+      }
 
-    if (!category) {
-      return c.json({ success: false, message: `Kategori "${categorySlug}" tidak ditemukan` }, 404);
-    }
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categorySlug);
+      const category = await db.query.eventCategories.findFirst({
+        where: isUuid
+          ? eq(eventCategories.id, categorySlug)
+          : targetEvent
+            ? and(eq(eventCategories.slug, categorySlug), eq(eventCategories.eventId, targetEvent.id))
+            : eq(eventCategories.slug, categorySlug),
+      });
+
+      if (!category) {
+        return null;
+      }
 
     // 1. Ambil seluruh kategori lomba untuk CategorySwitcher (HANYA milik event yang sama, urut kanonikal)
     const rawCategories = await db.query.eventCategories.findMany({
@@ -696,8 +706,15 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       parsedAduanData: effectiveShowAduan ? parsedAduanData : null,
     };
 
-    // Simpan ke Cache In-Memory
-    viewerCache.set(slugKey, { data: responseData, timestamp: Date.now() });
+      // Simpan ke Cache In-Memory (multi-event aware)
+      viewerCache.set(cacheKey, { data: responseData, timestamp: Date.now() });
+
+      return responseData;
+    });
+
+    if (!responseData) {
+      return c.json({ success: false, message: `Kategori "${categorySlug}" tidak ditemukan` }, 404);
+    }
 
     return c.json(responseData);
   } catch (error: any) {
