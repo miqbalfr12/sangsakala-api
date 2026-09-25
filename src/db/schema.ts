@@ -122,6 +122,7 @@ export const participants = pgTable("participants", {
   totalPrice: integer("total_price").default(0),
   isFreeBypass: boolean("is_free_bypass").notNull().default(false),
   fotoUrl: text("foto_url"),
+  evaluationTag: text("evaluation_tag"), // "SELEKCAB" / "PELATDA" dll (Tag Evaluasi Penjaringan)
 
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });

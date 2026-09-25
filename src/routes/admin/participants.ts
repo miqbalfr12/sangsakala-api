@@ -163,6 +163,7 @@ participantsRouter.get("/participants", async (c) => {
         fotoAbsenUrl: primaryFotoAbsen,
         isOfficial,
         isFreeBypass: p.isFreeBypass || false,
+        evaluationTag: p.evaluationTag || null,
         primaryStatus: computedStatus,
         primaryHadir: primary?.hadir || false,
         primaryGbt: primary?.gbtKualLabel || "-",
@@ -184,7 +185,8 @@ participantsRouter.get("/participants", async (c) => {
           (p.koordinatorKlub && p.koordinatorKlub.toLowerCase().includes(q)) ||
           (p.whatsapp && p.whatsapp.toLowerCase().includes(q)) ||
           (p.provinsi && p.provinsi.toLowerCase().includes(q)) ||
-          (p.kabupatenKota && p.kabupatenKota.toLowerCase().includes(q))
+          (p.kabupatenKota && p.kabupatenKota.toLowerCase().includes(q)) ||
+          (p.evaluationTag && p.evaluationTag.toLowerCase().includes(q))
       );
     }
 
@@ -285,6 +287,7 @@ participantsRouter.post("/participants", async (c) => {
       koordinatorKlub,
       koordinatorProvinsi,
       koordinatorKabupatenKota,
+      evaluationTag,
     } = body;
 
     if (!name || !name.trim()) {
@@ -362,6 +365,7 @@ participantsRouter.post("/participants", async (c) => {
         koordinatorKabupatenKota: finalKoordKabKota,
         registrationType: regType,
         totalPrice: 0,
+        evaluationTag: evaluationTag ? evaluationTag.trim() : null,
       })
       .returning();
 
@@ -491,6 +495,7 @@ participantsRouter.patch("/participants/:id", async (c) => {
       koordinatorKabupatenKota,
       updateAllInOrder = false,
       updateAllCategoriesStatus = false,
+      evaluationTag,
     } = body;
 
     const existing = await db.query.participants.findFirst({
@@ -544,6 +549,7 @@ participantsRouter.patch("/participants/:id", async (c) => {
         asalSekolah: asalSekolah !== undefined ? asalSekolah : existing.asalSekolah,
         provinsi: provinsi !== undefined ? provinsi : existing.provinsi,
         kabupatenKota: kabupatenKota !== undefined ? kabupatenKota : existing.kabupatenKota,
+        evaluationTag: evaluationTag !== undefined ? (evaluationTag ? evaluationTag.trim() : null) : existing.evaluationTag,
         orderId: finalOrderId,
         koordinatorName: newKoordName,
         koordinatorWhatsapp: newKoordWa,

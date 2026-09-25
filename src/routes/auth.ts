@@ -221,3 +221,9 @@ authRouter.get("/me", requireAuth, async (c) => {
   const user = c.get("user");
   return c.json({ success: true, user });
 });
+
+// 6. GET /auth/verify (Dipanggil oleh Next.js Edge Middleware)
+authRouter.get("/verify", requireAuth, async (c) => {
+  const user = c.get("user");
+  return c.json({ success: true, valid: true, user });
+});
