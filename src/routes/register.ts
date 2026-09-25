@@ -729,22 +729,36 @@ registerRouter.post("/dashboard-data", async (c) => {
           ? elimRank.totalSkor.toString() 
           : (hasElimDbScores ? elimTotalFromRecords.toString() : "0");
 
+        // Pengecekan Kelolosan Eliminasi Individual:
+        // Atlet hanya berhak masuk eliminasi jika lolos kuota (isPassEliminasi = true) atau sudah punya skor eliminasi di DB
+        const isEligibleEliminasi = Boolean(
+          pc.isPassEliminasi || 
+          hasElimDbScores || 
+          (elimRank && Number(elimRank.totalSkor) > 0)
+        );
+
+        // Pengecekan Kelolosan Aduan Individual:
+        // Atlet hanya berhak masuk aduan jika ada jadwal pertandingan aduan resmi untuk dirinya
+        const isEligibleAduan = Boolean(
+          cat?.showAduan && (pc.isPassAduan || aduanMatchesFormatted.length > 0)
+        );
+
         return {
           categoryId: pc.categoryId,
           slug: cat?.slug || "",
           name: cat?.name || "Kategori",
           uniqueId: p.uniqueId || "",
           juaraLabel: pc.juaraLabel || null,
-            certificateNumber: pc.certificateNumber || null,
+          certificateNumber: pc.certificateNumber || null,
           isOfficial: cat?.isOfficial || false,
           gbt: gbtLabel,
           gelombang: pc.gelombangKual,
           bantalan: pc.bantalanKual,
           target: pc.targetKual,
-          gbtElim: gbtElimLabel,
-          gelombangElim: pc.gelombangElim,
-          bantalanElim: pc.bantalanElim,
-          targetElim: pc.targetElim,
+          gbtElim: isEligibleEliminasi ? gbtElimLabel : "-",
+          gelombangElim: isEligibleEliminasi ? pc.gelombangElim : null,
+          bantalanElim: isEligibleEliminasi ? pc.bantalanElim : null,
+          targetElim: isEligibleEliminasi ? pc.targetElim : null,
           paymentStatus: pc.paymentStatus,
           isFreePass: Boolean(pc.isFreePass),
           hadir: pc.hadir,
@@ -757,11 +771,11 @@ registerRouter.post("/dashboard-data", async (c) => {
           arrowAduan: cat?.arrowAduan ?? 6,
           rambahanAduan: cat?.rambahanAduan ?? 2,
           showKualifikasi: cat?.showKualifikasi ?? true,
-          showEliminasi: cat?.showEliminasi ?? false,
-          showAduan: cat?.showAduan ?? false,
+          showEliminasi: isEligibleEliminasi && Boolean(cat?.showEliminasi),
+          showAduan: isEligibleAduan,
 
           // Skor Langsung dari PostgreSQL DB
-          hasDbScores: hasKualDbScores || hasElimDbScores,
+          hasDbScores: hasKualDbScores || (isEligibleEliminasi && hasElimDbScores),
           kualifikasi: {
             gelombang: pc.gelombangKual ? pc.gelombangKual.toString() : (gbtLabel.split("-")[0] || ""),
             bantalan: pc.bantalanKual ? `${pc.bantalanKual}${pc.targetKual || ""}` : (gbtLabel.split("-")[1] || ""),
@@ -771,8 +785,8 @@ registerRouter.post("/dashboard-data", async (c) => {
             rank: kualRank?.rank ? kualRank.rank.toString() : "-",
             rambahanData: kualRambahanData,
           },
-          aduanMatches: aduanMatchesFormatted,
-          eliminasi: (cat?.showEliminasi || hasElimDbScores) ? {
+          aduanMatches: isEligibleAduan ? aduanMatchesFormatted : [],
+          eliminasi: (isEligibleEliminasi && (cat?.showEliminasi || hasElimDbScores)) ? {
             gelombang: pc.gelombangElim ? pc.gelombangElim.toString() : (gbtElimLabel.split("-")[0] || ""),
             bantalan: pc.bantalanElim ? `${pc.bantalanElim}${pc.targetElim || ""}` : (gbtElimLabel.split("-")[1] || ""),
             totalSkor: elimTotal,
