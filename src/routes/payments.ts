@@ -74,6 +74,7 @@ paymentsRouter.get("/pending", async (c) => {
     const pendingOrdersMap: Record<string, any> = {};
     const lunasOrdersMap: Record<string, any> = {};
     const belumBayarMap: Record<string, any> = {};
+    const ditolakMap: Record<string, any> = {};
 
     for (const [oid, parts] of orderGroups.entries()) {
       let rawFreeBypass = parts.some((p) => p.isFreeBypass);
@@ -192,10 +193,10 @@ paymentsRouter.get("/pending", async (c) => {
               partUnpaidSlotsPeserta++;
             }
 
-            if (pc.paymentStatus === "MENUNGGU_VALIDASI" || pc.buktiUrl) {
-              hasUnpaidMenungguValidasi = true;
-            } else if (pc.paymentStatus === "DITOLAK") {
+            if (pc.paymentStatus === "DITOLAK") {
               hasUnpaidDitolak = true;
+            } else if (pc.paymentStatus === "MENUNGGU_VALIDASI" || pc.buktiUrl) {
+              hasUnpaidMenungguValidasi = true;
             }
 
             if (pc.buktiUrl) {
@@ -277,16 +278,18 @@ paymentsRouter.get("/pending", async (c) => {
 
       // 2. Masukkan ke BELUM BAYAR atau ANTREAN VALIDASI jika ada bagian yang belum lunas
       if (!isFreeBypass && unpaidCategoriesCount > 0 && totalBelumBayar > 0) {
-        const hasProofOrMenunggu = hasUnpaidMenungguValidasi || unpaidBuktis.length > 0;
         let unpaidStatus = "PENDING";
         let targetMap = belumBayarMap;
 
-        if (hasProofOrMenunggu) {
+        if (hasUnpaidMenungguValidasi) {
           unpaidStatus = "MENUNGGU_VALIDASI";
           targetMap = pendingOrdersMap;
         } else if (hasUnpaidDitolak) {
           unpaidStatus = "DITOLAK";
-          targetMap = belumBayarMap;
+          targetMap = ditolakMap;
+        } else if (unpaidBuktis.length > 0) {
+          unpaidStatus = "MENUNGGU_VALIDASI";
+          targetMap = pendingOrdersMap;
         } else {
           unpaidStatus = "PENDING";
           targetMap = belumBayarMap;
@@ -334,12 +337,17 @@ paymentsRouter.get("/pending", async (c) => {
       return a.orderId.localeCompare(b.orderId);
     });
 
+    const sortedDitolak = Object.values(ditolakMap).sort((a: any, b: any) => {
+      return a.orderId.localeCompare(b.orderId);
+    });
+
     return c.json({
       success: true,
       data: {
         pending: sortedPending,
         lunas: sortedLunas,
         belumBayar: sortedBelumBayar,
+        ditolak: sortedDitolak,
       },
     });
   } catch (error: any) {
