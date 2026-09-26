@@ -122,14 +122,21 @@ participantsRouter.get("/participants", async (c) => {
 
       // Evaluasi status pembayaran atlet: jika seluruh kategori lunas atau free pass => LUNAS
       const allLunasOrFree = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
-      const hasMenunggu = pCats.some((pc) => !pc.isFreePass && pc.paymentStatus === "MENUNGGU_VALIDASI");
+      const hasRevisi = pCats.some((pc) => !pc.isFreePass && (pc.paymentStatus === "REVISI_BUKTI" || pc.paymentStatus === "PENGAJUAN_ULANG"));
+      const hasMenunggu = pCats.some((pc) => !pc.isFreePass && (pc.paymentStatus === "MENUNGGU_VALIDASI" || (pc.buktiUrl && pc.paymentStatus !== "DITOLAK")));
+      const hasDitolak = pCats.some((pc) => !pc.isFreePass && pc.paymentStatus === "DITOLAK");
+
       let computedStatus = primary?.paymentStatus || "PENDING";
       if (allLunasOrFree || p.isFreeBypass) {
         computedStatus = "LUNAS";
+      } else if (hasRevisi) {
+        computedStatus = "REVISI_BUKTI";
       } else if (hasMenunggu) {
         computedStatus = "MENUNGGU_VALIDASI";
+      } else if (hasDitolak) {
+        computedStatus = "DITOLAK";
       } else {
-        computedStatus = "PENDING";
+        computedStatus = primary?.paymentStatus || "PENDING";
       }
 
       return {
@@ -197,8 +204,11 @@ participantsRouter.get("/participants", async (c) => {
     }
 
     if (status) {
-      filtered = filtered.filter((p) =>
-        p.categories.some((c) => c.paymentStatus.toUpperCase() === status.toUpperCase())
+      const s = status.toUpperCase();
+      filtered = filtered.filter(
+        (p) =>
+          p.primaryStatus.toUpperCase() === s ||
+          p.categories.some((c) => c.paymentStatus && c.paymentStatus.toUpperCase() === s)
       );
     }
 
