@@ -599,6 +599,39 @@ registerRouter.post("/dashboard-data", async (c) => {
       allOrderParts[0]?.name ||
       "Anonim";
 
+    const targetOrderId = allOrderParts[0]?.orderId || id;
+    const latestTx = await db.query.paymentTransactions.findFirst({
+      where: eq(paymentTransactions.orderId, targetOrderId),
+      orderBy: [desc(paymentTransactions.createdAt)],
+    });
+
+    const bundleKtaIds: string[] = Array.isArray((latestTx?.webhookPayload as any)?.bundleKtaMemberIds)
+      ? (latestTx?.webhookPayload as any).bundleKtaMemberIds
+      : (latestTx?.ktaMemberId ? [latestTx.ktaMemberId] : []);
+
+    const orderPartNames = allOrderParts.map((p) => (p.name || "").trim().toLowerCase());
+    let relatedKtaMembers: any[] = [];
+    if (bundleKtaIds.length > 0) {
+      relatedKtaMembers = await db.query.ktaMembers.findMany({
+        where: inArray(ktaMembers.id, bundleKtaIds),
+      });
+    }
+    if (orderPartNames.length > 0) {
+      const byNames = await db.query.ktaMembers.findMany();
+      for (const km of byNames) {
+        if (orderPartNames.includes((km.name || "").trim().toLowerCase())) {
+          if (!relatedKtaMembers.some((r) => r.id === km.id)) {
+            relatedKtaMembers.push(km);
+          }
+        }
+      }
+    }
+
+    const ktaMemberByName = new Map<string, typeof relatedKtaMembers[0]>();
+    for (const km of relatedKtaMembers) {
+      ktaMemberByName.set((km.name || "").trim().toLowerCase(), km);
+    }
+
     const participantsList = allOrderParts.map((p) => {
       const pCats = pCatByPart.get(p.id) || [];
       const primaryPCat = pCats[0];
@@ -854,14 +887,36 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Kehadiran": primaryPCat?.hadir ? "Hadir" : "Belum",
         "Koordinator": p.koordinatorName || orderKoordinator,
         "isFreeBypass": isFreeBypass,
+        "bundleKta": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--")),
+        "bundleType": (ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--")) ? "RENEWAL" : "NEW",
+        "ktaStatus": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status || (p.noKta && p.noKta !== "-" ? "ACTIVE" : null),
+        "ktaNumber": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || p.noKta || null,
+        "ktaActionLabel": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--"))
+          ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--")) ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)")
+          : null,
+        "ktaFee": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--"))
+          ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--")) ? 80000 : 125000)
+          : 0,
       };
     });
 
-    const targetOrderId = allOrderParts[0]?.orderId || id;
-    const latestTx = await db.query.paymentTransactions.findFirst({
-      where: eq(paymentTransactions.orderId, targetOrderId),
-      orderBy: [desc(paymentTransactions.createdAt)],
-    });
+    const ktaBundlesList = allOrderParts
+      .map((p) => {
+        const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+        const hasKtaInput = Boolean(km || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
+        if (!hasKtaInput) return null;
+        const isRenewal = Boolean(km?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
+        return {
+          participantId: p.uniqueId,
+          name: p.name,
+          bundleType: isRenewal ? "RENEWAL" : "NEW",
+          ktaStatus: km?.status || "ACTIVE",
+          ktaNumber: km?.ktaNumber || p.noKta || null,
+          actionLabel: isRenewal ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)",
+          fee: isRenewal ? 80000 : 125000,
+        };
+      })
+      .filter(Boolean);
 
     const payload = {
       orderId: targetOrderId,
@@ -883,6 +938,8 @@ registerRouter.post("/dashboard-data", async (c) => {
       dokuPaymentUrl: latestTx?.status === "WAITING_PAYMENT" ? latestTx.dokuPaymentUrl : null,
       invoiceNumber: latestTx?.invoiceNumber || null,
       certificateConfig: (eventInfo?.config as any)?.certificate || null,
+      ktaBundles: ktaBundlesList,
+      hasKtaBundle: ktaBundlesList.length > 0,
       participants: participantsList,
     };
 

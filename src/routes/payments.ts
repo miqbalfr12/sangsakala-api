@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { createHmac } from "node:crypto";
 import { db } from "../db";
 import {
   events,
@@ -1131,6 +1132,14 @@ paymentsRouter.post("/checkout", async (c) => {
 
     const invoiceNumber = `INV-EVT-${orderId}-${Date.now().toString().slice(-6)}`;
 
+    const successToken = createHmac("sha256", process.env.DOKU_SECRET_KEY || "sangsakala_doku_secret_2026")
+      .update(`${orderId}:${invoiceNumber}`)
+      .digest("hex")
+      .slice(0, 16);
+
+    const baseCallback = callbackUrlResult || `https://sangsakala.com/checkout/success?order=${orderId}`;
+    const finalCallbackUrl = `${baseCallback}${baseCallback.includes("?") ? "&" : "?"}success=${successToken}&inv=${invoiceNumber}`;
+
     const dokuResult = await dokuService.createCheckoutSession({
       invoiceNumber,
       amount: payableAmount,
@@ -1140,7 +1149,7 @@ paymentsRouter.post("/checkout", async (c) => {
         phone: customerPhone,
         email: customerEmail,
       },
-      callbackUrlResult: callbackUrlResult || `https://sangsakala.com/checkout/success?order=${orderId}`,
+      callbackUrlResult: finalCallbackUrl,
     });
 
     // Simpan transaksi di database
@@ -1373,6 +1382,14 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
 
     const invoiceNumber = `INV-BDL-${orderId}-${Date.now().toString().slice(-6)}`;
 
+    const successToken = createHmac("sha256", process.env.DOKU_SECRET_KEY || "sangsakala_doku_secret_2026")
+      .update(`${orderId}:${invoiceNumber}`)
+      .digest("hex")
+      .slice(0, 16);
+
+    const baseCallback = callbackUrlResult || `https://sangsakala.com/checkout/success?order=${orderId}`;
+    const finalCallbackUrl = `${baseCallback}${baseCallback.includes("?") ? "&" : "?"}success=${successToken}&inv=${invoiceNumber}`;
+
     const dokuResult = await dokuService.createCheckoutSession({
       invoiceNumber,
       amount: totalBundleAmount,
@@ -1382,7 +1399,7 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
         phone: firstPart.koordinatorWhatsapp || firstPart.whatsapp || "08123456789",
         email: firstPart.koordinatorEmail || firstPart.email || "",
       },
-      callbackUrlResult: callbackUrlResult || `https://sangsakala.com/checkout/success?order=${orderId}`,
+      callbackUrlResult: finalCallbackUrl,
     });
 
     await db.insert(paymentTransactions).values({
@@ -1400,6 +1417,8 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       status: "WAITING_PAYMENT",
       webhookPayload: { bundleKtaMemberIds: finalKtaMemberIds },
     });
+
+    const isActualNew = hasAnyNew || (!hasAnyRenewal);
 
     return c.json({
       success: true,
@@ -1530,19 +1549,104 @@ paymentsRouter.post("/doku-notify", async (c) => {
 // ==========================================
 paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
   try {
-    const invoiceNumber = c.req.param("invoiceNumber");
-    const tx = await db.query.paymentTransactions.findFirst({
-      where: eq(paymentTransactions.invoiceNumber, invoiceNumber),
+    const param = c.req.param("invoiceNumber");
+    let tx = await db.query.paymentTransactions.findFirst({
+      where: or(
+        eq(paymentTransactions.invoiceNumber, param),
+        eq(paymentTransactions.orderId, param)
+      ),
+      orderBy: [desc(paymentTransactions.createdAt)],
     });
 
     if (!tx) {
       return c.json({ success: false, message: "Transaksi tidak ditemukan." }, 404);
     }
 
+    // Auto-reconciliation fallback jika masih WAITING_PAYMENT
+    if (tx.status === "WAITING_PAYMENT") {
+      try {
+        const dokuStatusRes = await dokuService.checkOrderStatus(tx.invoiceNumber);
+        const transStatus = (
+          dokuStatusRes?.transaction?.status ||
+          dokuStatusRes?.virtual_account_payment?.status ||
+          dokuStatusRes?.order?.status ||
+          ""
+        ).toUpperCase();
+
+        if (transStatus === "SUCCESS") {
+          console.log(`✅ [Check DOKU] Order ${tx.invoiceNumber} terverifikasi LUNAS di DOKU API! Menjalankan auto-reconciliation...`);
+          const paymentChannel =
+            dokuStatusRes.channel?.id ||
+            dokuStatusRes.acquirer?.id ||
+            dokuStatusRes.service?.id ||
+            "DOKU_VA_OR_QRIS";
+
+          const existingPayload = (tx.webhookPayload as any) || {};
+          const bundleKtaMemberIds: string[] = Array.isArray(existingPayload?.bundleKtaMemberIds) && existingPayload.bundleKtaMemberIds.length > 0
+            ? existingPayload.bundleKtaMemberIds
+            : (tx.ktaMemberId ? [tx.ktaMemberId] : []);
+
+          await db
+            .update(paymentTransactions)
+            .set({
+              status: "SUCCESS",
+              paymentChannel,
+              webhookPayload: {
+                ...existingPayload,
+                dokuCheckStatus: dokuStatusRes,
+                bundleKtaMemberIds,
+              },
+              webhookReceivedAt: new Date(),
+              paidAt: new Date(),
+              updatedAt: new Date(),
+            })
+            .where(eq(paymentTransactions.invoiceNumber, tx.invoiceNumber));
+
+          // Jalankan pemenuhan
+          if (tx.transactionType === "EVENT_REGISTRATION" && tx.orderId) {
+            await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
+          } else if ((tx.transactionType === "KTA_ACTIVATION" || tx.transactionType === "KTA_RENEWAL") && tx.ktaMemberId) {
+            await fulfillKtaPayment(tx.ktaMemberId, {
+              paymentChannel,
+              transactionType: tx.transactionType,
+              amount: tx.amount,
+            });
+          } else if (
+            tx.transactionType === "BUNDLE" ||
+            tx.transactionType === "BUNDLE_NEW" ||
+            tx.transactionType === "BUNDLE_RENEWAL"
+          ) {
+            if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
+            for (const mId of bundleKtaMemberIds) {
+              const member = await db.query.ktaMembers.findFirst({
+                where: eq(ktaMembers.id, mId),
+              });
+              const isRenewal = member?.status === "BERAKHIR" || Boolean(member?.ktaNumber);
+              await fulfillKtaPayment(mId, {
+                paymentChannel,
+                transactionType: isRenewal ? "KTA_RENEWAL" : "KTA_ACTIVATION",
+                amount: isRenewal ? 80000 : 125000,
+              });
+            }
+          }
+
+          tx = {
+            ...tx,
+            status: "SUCCESS",
+            paymentChannel,
+            paidAt: new Date(),
+          };
+        }
+      } catch (checkErr: any) {
+        console.warn(`⚠️ [Check DOKU] Gagal mengecek status ke DOKU API untuk ${tx.invoiceNumber}:`, checkErr.message);
+      }
+    }
+
     return c.json({
       success: true,
       data: {
         invoiceNumber: tx.invoiceNumber,
+        orderId: tx.orderId,
         status: tx.status,
         amount: tx.amount,
         paymentChannel: tx.paymentChannel,
