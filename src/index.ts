@@ -11,6 +11,7 @@ import { paymentsRouter } from "./routes/payments";
 import { absenRouter } from "./routes/absen";
 import { adminRouter } from "./routes/admin";
 import { registerRouter } from "./routes/register";
+import { ktaRouter } from "./routes/kta";
 // import "./workers/gas-sync.worker"; // Disabled GAS Sync worker
 
 const app = new Hono();
@@ -117,6 +118,7 @@ app.route("/payments", paymentsRouter);
 app.route("/absen", absenRouter);
 app.route("/admin", adminRouter);
 app.route("/register", registerRouter);
+app.route("/kta", ktaRouter);
 
 // Global Error Handler
 app.onError((err, c) => {

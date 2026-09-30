@@ -64,8 +64,37 @@ settingsRouter.get("/events", async (c) => {
         venue: e.venue,
         dateStart: e.dateStart,
         status: e.status,
+        ktaRequirement: e.ktaRequirement,
+        paymentMethod: e.paymentMethod,
+        evaluationTagLabel: e.evaluationTagLabel,
       })),
       activeEventSlug: activeSlug,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+settingsRouter.patch("/events/:id", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const { ktaRequirement, paymentMethod, evaluationTagLabel } = body;
+
+    const [updated] = await db
+      .update(events)
+      .set({
+        ktaRequirement: ktaRequirement !== undefined ? ktaRequirement : undefined,
+        paymentMethod: paymentMethod !== undefined ? paymentMethod : undefined,
+        evaluationTagLabel: evaluationTagLabel !== undefined ? evaluationTagLabel : undefined,
+      })
+      .where(eq(events.id, id))
+      .returning();
+
+    return c.json({
+      success: true,
+      message: `Konfigurasi event "${updated.name}" berhasil diperbarui!`,
+      data: updated,
     });
   } catch (error: any) {
     return c.json({ success: false, message: error.message }, 500);

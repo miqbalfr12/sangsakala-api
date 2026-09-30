@@ -23,6 +23,10 @@ export const events = pgTable("events", {
   venue: text("venue"),
   status: text("status").notNull().default("active"), // draft | active | finished | archived
   config: jsonb("config"), // rekening, kontak admin, dll
+  // Konfigurasi KTA & Metode Pembayaran per Event
+  ktaRequirement: text("kta_requirement").notNull().default("NOT_REQUIRED"), // REQUIRED | HYBRID | NOT_REQUIRED
+  paymentMethod: text("payment_method").notNull().default("MANUAL"), // PAYMENT_GATEWAY | HYBRID | MANUAL
+  evaluationTagLabel: text("evaluation_tag_label"), // e.g. "SELEKCAB", "PELATDA"
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -379,5 +383,92 @@ export const activityLogs = pgTable("activity_logs", {
 export const appSettings = pgTable("app_settings", {
   key: text("key").primaryKey(), // e.g. "active_event_slug"
   value: jsonb("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 14. KTA MEMBERS (Keanggotaan FESPATI)
+// ==========================================
+export const ktaMembers = pgTable("kta_members", {
+  id: uuid("id").defaultRandom().primaryKey(),
+
+  // Identitas Anggota
+  ktaNumber: text("kta_number").unique(), // Nomor KTA resmi FESPATI Pusat (nullable saat PENDING)
+  name: text("name").notNull(),
+  email: text("email"),
+  whatsapp: text("whatsapp"),
+  birthDate: date("birth_date"),
+  gender: text("gender"), // L | P
+  fotoUrl: text("foto_url"),
+
+  // Afiliasi
+  kontingen: text("kontingen"), // Klub / Kontingen
+  provinsi: text("provinsi"),
+  kabupatenKota: text("kabupaten_kota"),
+  alamat: text("alamat"),
+
+  // Data Pelajar (opsional)
+  nisn: text("nisn"),
+  asalSekolah: text("asal_sekolah"),
+
+  // Masa Berlaku & Role
+  validFrom: date("valid_from"),
+  validUntil: date("valid_until"),
+  membershipDuration: text("membership_duration").notNull().default("1_TAHUN"), // 1_TAHUN | CUSTOM
+  memberRole: text("member_role").notNull().default("ANGGOTA"), // ANGGOTA | KETUA | SEKRETARIS_UMUM | PENGURUS
+
+  // Status Lifecycle:
+  // PENDING_PAYMENT -> DALAM_PENGAJUAN -> ACTIVE -> EXPIRED / SUSPENDED / REJECTED
+  status: text("status").notNull().default("PENDING_PAYMENT"),
+
+  // Metadata Approval
+  approvedBy: text("approved_by"),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  rejectionReason: text("rejection_reason"),
+
+  // Audit
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 15. PAYMENT TRANSACTIONS (Log Transaksi DOKU & Manual)
+// ==========================================
+export const paymentTransactions = pgTable("payment_transactions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+
+  // Referensi Transaksi
+  invoiceNumber: text("invoice_number").notNull().unique(), // e.g. "INV-EVT-orderId-timestamp"
+  transactionType: text("transaction_type").notNull(), // EVENT_REGISTRATION | KTA_ACTIVATION | KTA_RENEWAL | BUNDLE
+
+  // Relasi Polimorfik
+  participantId: uuid("participant_id").references(() => participants.id, { onDelete: "set null" }),
+  ktaMemberId: uuid("kta_member_id").references(() => ktaMembers.id, { onDelete: "set null" }),
+  eventId: uuid("event_id").references(() => events.id, { onDelete: "set null" }),
+  orderId: text("order_id"),
+
+  // Detail Pembayaran
+  amount: integer("amount").notNull(),
+  currency: text("currency").notNull().default("IDR"),
+  paymentMethod: text("payment_method").notNull().default("DOKU_CHECKOUT"), // DOKU_CHECKOUT | MANUAL_TRANSFER | FREE_BYPASS
+  paymentChannel: text("payment_channel"), // QRIS | VIRTUAL_ACCOUNT_BCA | etc
+
+  // DOKU Spesifik
+  dokuTokenId: text("doku_token_id"),
+  dokuPaymentUrl: text("doku_payment_url"),
+  dokuExpiredDate: timestamp("doku_expired_date", { withTimezone: true }),
+  dokuRequestId: text("doku_request_id"),
+
+  // Status: PENDING | WAITING_PAYMENT | SUCCESS | FAILED | EXPIRED
+  status: text("status").notNull().default("PENDING"),
+
+  // Webhook Payload Audit
+  webhookPayload: jsonb("webhook_payload"),
+  webhookReceivedAt: timestamp("webhook_received_at", { withTimezone: true }),
+
+  // Timestamps
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

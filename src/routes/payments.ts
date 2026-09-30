@@ -7,13 +7,16 @@ import {
   participantCategories,
   eventCategories,
   activityLogs,
+  ktaMembers,
+  paymentTransactions,
 } from "../db/schema";
 import { autoPackCategoryGBT } from "../lib/gbt";
 import { saveBase64File } from "../lib/storage";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyPanitiaAccess } from "../lib/auth-helper";
 import { sendWhatsAppMessage } from "../lib/wabot";
-import { eq, and, ne, sql } from "drizzle-orm";
+import { dokuService } from "../lib/doku";
+import { eq, and, ne, sql, desc } from "drizzle-orm";
 
 export const paymentsRouter = new Hono();
 
@@ -882,4 +885,551 @@ paymentsRouter.post("/free-bypass", async (c) => {
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
+
+// ==========================================
+// 6. FULFILLMENT HELPER: EVENT REGISTRATION
+// ==========================================
+export async function fulfillEventRegistrationPayment(
+  targetId: string,
+  options: { paymentChannel?: string; verifiedBy?: string } = {}
+) {
+  let affectedParticipants = await db.query.participants.findMany({
+    where: eq(participants.orderId, targetId),
+  });
+
+  if (affectedParticipants.length === 0) {
+    const singleParticipant = await db.query.participants.findFirst({
+      where: eq(participants.uniqueId, targetId),
+    });
+    if (singleParticipant) {
+      affectedParticipants = [singleParticipant];
+    }
+  }
+
+  if (affectedParticipants.length === 0) {
+    console.warn(`⚠️ [Fulfill Event] Data tidak ditemukan untuk ID/Order: ${targetId}`);
+    return { success: false, message: "Peserta tidak ditemukan" };
+  }
+
+  // Cari max sequence
+  const maxSeqRes = await db
+    .select({ maxSeq: sql<number>`COALESCE(MAX(${participantCategories.paymentSeq}), 0)` })
+    .from(participantCategories)
+    .where(eq(participantCategories.paymentStatus, "LUNAS"));
+  let currentSeq = maxSeqRes[0]?.maxSeq || 0;
+
+  const affectedCategoryIds = new Set<string>();
+
+  for (const part of affectedParticipants) {
+    const pCats = await db.query.participantCategories.findMany({
+      where: eq(participantCategories.participantId, part.id),
+    });
+
+    for (const pc of pCats) {
+      if (pc.paymentStatus === "LUNAS") continue;
+
+      affectedCategoryIds.add(pc.categoryId);
+      const assignedSeq = pc.paymentSeq || ++currentSeq;
+
+      await db
+        .update(participantCategories)
+        .set({
+          paymentStatus: "LUNAS",
+          paymentSeq: assignedSeq,
+          paymentVerifiedAt: new Date(),
+        })
+        .where(eq(participantCategories.id, pc.id));
+    }
+  }
+
+  // Auto-pack G-BT untuk kategori terdampak
+  for (const catId of affectedCategoryIds) {
+    try {
+      await autoPackCategoryGBT(catId);
+    } catch (err) {
+      console.error(`❌ [Fulfill Event] Error auto-pack GBT cat ${catId}:`, err);
+    }
+  }
+
+  // Kirim WhatsApp e-ticket otomatis
+  const firstPart = affectedParticipants[0];
+  const targetPhone = firstPart?.koordinatorWhatsapp || firstPart?.whatsapp;
+  if (targetPhone) {
+    const eventInfo = firstPart.eventId
+      ? await db.query.events.findFirst({ where: eq(events.id, firstPart.eventId) })
+      : null;
+    const eventName = eventInfo?.name || "Event Panahan FESPATI";
+    const dashboardUrl = `https://sangsakala.com/checkout/success?order=${firstPart.orderId}`;
+
+    const waMsg = `🏹 *PEMBAYARAN BERHASIL — SANGSAKALA*
+
+Yth. *${firstPart.koordinatorName || firstPart.name}*,
+
+Alhamdulillah, pembayaran untuk *${eventName}* telah kami terima secara lunas melalui ${options.paymentChannel || "DOKU Payment Gateway"}.
+
+📋 *Nomor Order*: ${firstPart.orderId}
+👥 *Jumlah Peserta*: ${affectedParticipants.length} orang
+🎯 *Status*: LUNAS & Bantalan (G-BT) telah dialokasikan otomatis.
+
+Buka E-Ticket & jadwal bantalan Anda di:
+🔗 ${dashboardUrl}
+
+Terima kasih atas partisipasinya!
+_Panitia Pelaksana & Tim IT Sangsakala_`;
+
+    sendWhatsAppMessage(targetPhone, waMsg).catch((err) =>
+      console.warn("⚠️ [Fulfill Event] Gagal kirim WA notifikasi:", err)
+    );
+  }
+
+  return { success: true, count: affectedParticipants.length };
+}
+
+// ==========================================
+// 7. FULFILLMENT HELPER: KTA MEMBERSHIP
+// ==========================================
+export async function fulfillKtaPayment(
+  ktaMemberId: string,
+  options: { paymentChannel?: string; transactionType?: string; amount?: number } = {}
+) {
+  const member = await db.query.ktaMembers.findFirst({
+    where: eq(ktaMembers.id, ktaMemberId),
+  });
+
+  if (!member) {
+    console.warn(`⚠️ [Fulfill KTA] Member tidak ditemukan: ${ktaMemberId}`);
+    return { success: false, message: "Member KTA tidak ditemukan" };
+  }
+
+  // Update status ke DALAM_PENGAJUAN
+  await db
+    .update(ktaMembers)
+    .set({
+      status: "DALAM_PENGAJUAN",
+      updatedAt: new Date(),
+    })
+    .where(eq(ktaMembers.id, ktaMemberId));
+
+  const tipeKta = options.transactionType === "KTA_ACTIVATION"
+    ? "Pembuatan KTA Baru"
+    : options.transactionType === "KTA_RENEWAL"
+    ? "Perpanjangan Masa Aktif KTA"
+    : member.ktaNumber ? "Perpanjangan Masa Aktif KTA" : "Pembuatan KTA Baru";
+
+  const nominalStr = options.amount
+    ? `Rp ${options.amount.toLocaleString("id-ID")}`
+    : tipeKta.includes("Baru") ? "Rp 125.000" : "Rp 80.000";
+
+  // 1. Notifikasi WhatsApp ke pendaftar KTA
+  if (member.whatsapp) {
+    const waMsg = `🪪 *PEMBAYARAN KTA DITERIMA — FESPATI GARUT*
+
+Yth. *${member.name}*,
+
+Alhamdulillah, pembayaran untuk *${tipeKta}* sebesar *${nominalStr}* sukses diverifikasi via ${options.paymentChannel || "DOKU"}.
+
+📌 *Status*: DALAM PROSES PENGAJUAN KE FESPATI PUSAT
+Pengurus FESPATI Garut sedang memproses pengajuan nomor KTA Anda ke Pengurus Pusat. Anda akan menerima notifikasi begitu KTA resmi aktif.
+
+Pantau status KTA Anda di:
+🔗 https://sangsakala.com/kta
+
+Terima kasih.
+_Pengurus FESPATI Kabupaten Garut_`;
+
+    sendWhatsAppMessage(member.whatsapp, waMsg).catch((err) =>
+      console.warn("⚠️ [Fulfill KTA] Gagal kirim WA notifikasi:", err)
+    );
+  }
+
+  // 2. Tembusan Laporan ke WhatsApp Group Pengurus FESPATI Garut (Fire-and-Forget)
+  const WAG_PENGURUS_KTA = process.env.WAG_KTA_NOTIFICATION || "120363428855563202@g.us";
+  const groupMsg = `🔔 *NOTIFIKASI PEMBAYARAN KTA — PENGURUS FESPATI GARUT*
+
+Alhamdulillah, telah diterima pembayaran biaya KTA:
+👤 *Nama Anggota*: ${member.name}
+🪪 *Nomor KTA*: ${member.ktaNumber || "(Pengajuan Baru)"}
+🏹 *Klub/Pangkalan*: ${member.clubName || "-"}
+📱 *No. WhatsApp*: ${member.whatsapp || "-"}
+🏷️ *Jenis Pengajuan*: ${tipeKta}
+💰 *Nominal*: ${nominalStr}
+💳 *Metode/Channel*: ${options.paymentChannel || "DOKU Gateway"}
+⏱️ *Waktu*: ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB
+
+📌 *Status*: DALAM PENGAJUAN (Menunggu Approval Pengurus & Pusat)
+Silakan buka dashboard admin untuk memverifikasi dan mengaktifkan KTA:
+🔗 https://admin.sangsakala.com/kta
+
+_Sistem Notifikasi Otomatis Sangsakala_`;
+
+  sendWhatsAppMessage(WAG_PENGURUS_KTA, groupMsg).catch((err) =>
+    console.warn("⚠️ [Fulfill KTA] Gagal kirim WA ke WAG Pengurus:", err)
+  );
+
+  return { success: true, memberId: ktaMemberId };
+}
+
+// ==========================================
+// 8. POST /payments/checkout (Event Registration DOKU Session)
+// ==========================================
+paymentsRouter.post("/checkout", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { orderId, amount, callbackUrlResult } = body;
+
+    if (!orderId) {
+      return c.json({ success: false, message: "orderId wajib diisi." }, 400);
+    }
+
+    // Cari peserta berdasarkan orderId
+    const participantsInOrder = await db.query.participants.findMany({
+      where: eq(participants.orderId, orderId),
+    });
+
+    if (participantsInOrder.length === 0) {
+      return c.json({ success: false, message: `Order ${orderId} tidak ditemukan.` }, 404);
+    }
+
+    const firstPart = participantsInOrder[0];
+    const customerName = firstPart.koordinatorName || firstPart.name;
+    const customerPhone = firstPart.koordinatorWhatsapp || firstPart.whatsapp || "08123456789";
+    const customerEmail = firstPart.koordinatorEmail || firstPart.email || "";
+
+    // Tentukan nominal tagihan
+    const payableAmount = amount ? Number(amount) : Number(firstPart.totalPrice) || 185000;
+
+    // Cek apakah ada invoice yang masih valid (belum expired)
+    const existingTx = await db.query.paymentTransactions.findFirst({
+      where: and(
+        eq(paymentTransactions.orderId, orderId),
+        eq(paymentTransactions.status, "WAITING_PAYMENT")
+      ),
+      orderBy: [desc(paymentTransactions.createdAt)],
+    });
+
+    if (existingTx && existingTx.dokuPaymentUrl && existingTx.dokuExpiredDate && new Date(existingTx.dokuExpiredDate) > new Date()) {
+      return c.json({
+        success: true,
+        message: "Sesi checkout aktif ditemukan.",
+        paymentUrl: existingTx.dokuPaymentUrl,
+        tokenId: existingTx.dokuTokenId,
+        invoiceNumber: existingTx.invoiceNumber,
+      });
+    }
+
+    const invoiceNumber = `INV-EVT-${orderId}-${Date.now().toString().slice(-6)}`;
+
+    const dokuResult = await dokuService.createCheckoutSession({
+      invoiceNumber,
+      amount: payableAmount,
+      dueDateMinutes: 120, // 2 jam
+      customer: {
+        name: customerName,
+        phone: customerPhone,
+        email: customerEmail,
+      },
+      callbackUrlResult: callbackUrlResult || `https://sangsakala.com/checkout/success?order=${orderId}`,
+    });
+
+    // Simpan transaksi di database
+    await db.insert(paymentTransactions).values({
+      invoiceNumber,
+      transactionType: "EVENT_REGISTRATION",
+      participantId: firstPart.id,
+      eventId: firstPart.eventId,
+      orderId,
+      amount: payableAmount,
+      dokuTokenId: dokuResult.tokenId,
+      dokuPaymentUrl: dokuResult.paymentUrl,
+      dokuExpiredDate: new Date(dokuResult.expiredDate),
+      dokuRequestId: dokuResult.requestId,
+      status: "WAITING_PAYMENT",
+    });
+
+    // Kirim WhatsApp berisi link pembayaran asinkron (anti-drop jika peserta close web)
+    if (customerPhone) {
+      const waMsg = `🏹 *LINK PEMBAYARAN EVENT — SANGSAKALA*
+
+Halo *${customerName}*,
+
+Pendaftaran event dengan Order ID *${orderId}* telah berhasil tercatat.
+Nominal: *Rp ${payableAmount.toLocaleString("id-ID")}*
+
+Silakan selesaikan pembayaran via QRIS / Virtual Account (BCA, Mandiri, BRI, BNI) melalui tautan berikut:
+💳 ${dokuResult.paymentUrl}
+
+_Link berlaku selama 2 jam._`;
+
+      sendWhatsAppMessage(customerPhone, waMsg).catch((err) =>
+        console.warn("⚠️ [Checkout WA] Gagal kirim WA:", err)
+      );
+    }
+
+    return c.json({
+      success: true,
+      message: "Sesi pembayaran DOKU berhasil dibuat.",
+      paymentUrl: dokuResult.paymentUrl,
+      tokenId: dokuResult.tokenId,
+      invoiceNumber,
+    });
+  } catch (err: any) {
+    console.error("❌ [Checkout Error]:", err);
+    return c.json({ success: false, message: err.message || "Gagal membuat sesi pembayaran DOKU." }, 500);
+  }
+});
+
+// ==========================================
+// 9. POST /payments/kta-checkout (KTA Activation/Renewal DOKU Session)
+// ==========================================
+paymentsRouter.post("/kta-checkout", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { ktaMemberId, isRenewal, callbackUrlResult } = body;
+
+    if (!ktaMemberId) {
+      return c.json({ success: false, message: "ktaMemberId wajib diisi." }, 400);
+    }
+
+    const member = await db.query.ktaMembers.findFirst({
+      where: eq(ktaMembers.id, ktaMemberId),
+    });
+
+    if (!member) {
+      return c.json({ success: false, message: "Anggota KTA tidak ditemukan." }, 404);
+    }
+
+    const activationPrice = parseInt(process.env.KTA_PRICE_ACTIVATION || "125000");
+    const renewalPrice = parseInt(process.env.KTA_PRICE_RENEWAL || "80000");
+    const amount = isRenewal ? renewalPrice : activationPrice;
+
+    const invoiceNumber = `INV-KTA-${ktaMemberId.slice(0, 8)}-${Date.now().toString().slice(-6)}`;
+
+    const dokuResult = await dokuService.createCheckoutSession({
+      invoiceNumber,
+      amount,
+      dueDateMinutes: 120,
+      customer: {
+        name: member.name,
+        phone: member.whatsapp || "08123456789",
+        email: member.email || "",
+      },
+      callbackUrlResult: callbackUrlResult || "https://sangsakala.com/kta",
+    });
+
+    await db.insert(paymentTransactions).values({
+      invoiceNumber,
+      transactionType: isRenewal ? "KTA_RENEWAL" : "KTA_ACTIVATION",
+      ktaMemberId,
+      amount,
+      dokuTokenId: dokuResult.tokenId,
+      dokuPaymentUrl: dokuResult.paymentUrl,
+      dokuExpiredDate: new Date(dokuResult.expiredDate),
+      dokuRequestId: dokuResult.requestId,
+      status: "WAITING_PAYMENT",
+    });
+
+    return c.json({
+      success: true,
+      message: "Sesi pembayaran KTA berhasil dibuat.",
+      paymentUrl: dokuResult.paymentUrl,
+      tokenId: dokuResult.tokenId,
+      invoiceNumber,
+      amount,
+    });
+  } catch (err: any) {
+    console.error("❌ [KTA Checkout Error]:", err);
+    return c.json({ success: false, message: err.message || "Gagal membuat sesi pembayaran KTA." }, 500);
+  }
+});
+
+// ==========================================
+// 10. POST /payments/bundle-checkout (Event + KTA Renewal Bundling)
+// ==========================================
+paymentsRouter.post("/bundle-checkout", async (c) => {
+  try {
+    const body = await c.req.json();
+    const { orderId, ktaMemberId, eventAmount, callbackUrlResult } = body;
+
+    if (!orderId || !ktaMemberId) {
+      return c.json({ success: false, message: "orderId dan ktaMemberId wajib diisi." }, 400);
+    }
+
+    const [participantsInOrder, member] = await Promise.all([
+      db.query.participants.findMany({ where: eq(participants.orderId, orderId) }),
+      db.query.ktaMembers.findFirst({ where: eq(ktaMembers.id, ktaMemberId) }),
+    ]);
+
+    if (participantsInOrder.length === 0 || !member) {
+      return c.json({ success: false, message: "Data pesanan atau anggota KTA tidak ditemukan." }, 404);
+    }
+
+    const firstPart = participantsInOrder[0];
+    const renewalPrice = parseInt(process.env.KTA_PRICE_RENEWAL || "80000");
+    const baseEventPrice = eventAmount ? Number(eventAmount) : Number(firstPart.totalPrice) || 185000;
+    const totalBundleAmount = baseEventPrice + renewalPrice;
+
+    const invoiceNumber = `INV-BDL-${orderId}-${Date.now().toString().slice(-6)}`;
+
+    const dokuResult = await dokuService.createCheckoutSession({
+      invoiceNumber,
+      amount: totalBundleAmount,
+      dueDateMinutes: 120,
+      customer: {
+        name: firstPart.koordinatorName || firstPart.name,
+        phone: firstPart.koordinatorWhatsapp || firstPart.whatsapp || "08123456789",
+        email: firstPart.koordinatorEmail || firstPart.email || "",
+      },
+      callbackUrlResult: callbackUrlResult || `https://sangsakala.com/checkout/success?order=${orderId}`,
+    });
+
+    await db.insert(paymentTransactions).values({
+      invoiceNumber,
+      transactionType: "BUNDLE",
+      participantId: firstPart.id,
+      ktaMemberId,
+      eventId: firstPart.eventId,
+      orderId,
+      amount: totalBundleAmount,
+      dokuTokenId: dokuResult.tokenId,
+      dokuPaymentUrl: dokuResult.paymentUrl,
+      dokuExpiredDate: new Date(dokuResult.expiredDate),
+      dokuRequestId: dokuResult.requestId,
+      status: "WAITING_PAYMENT",
+    });
+
+    return c.json({
+      success: true,
+      message: "Sesi pembayaran bundling (Event + KTA) berhasil dibuat.",
+      paymentUrl: dokuResult.paymentUrl,
+      tokenId: dokuResult.tokenId,
+      invoiceNumber,
+      amount: totalBundleAmount,
+    });
+  } catch (err: any) {
+    console.error("❌ [Bundle Checkout Error]:", err);
+    return c.json({ success: false, message: err.message || "Gagal membuat sesi bundling." }, 500);
+  }
+});
+
+// ==========================================
+// 11. POST /payments/doku-notify (Webhook Notification dari DOKU)
+// ==========================================
+paymentsRouter.post("/doku-notify", async (c) => {
+  try {
+    // 1. Ambil RAW text body (Kritis: jangan panggil c.req.json() dulu agar bytes utuh untuk digest)
+    const rawBody = await c.req.text();
+
+    const signature = c.req.header("signature") || c.req.header("Signature") || "";
+    const clientId = c.req.header("client-id") || c.req.header("Client-Id") || "";
+    const requestId = c.req.header("request-id") || c.req.header("Request-Id") || "";
+    const timestamp = c.req.header("request-timestamp") || c.req.header("Request-Timestamp") || "";
+
+    // 2. Verifikasi signature HMAC-SHA256
+    const isValid = dokuService.verifyWebhookSignature(signature, clientId, requestId, timestamp, rawBody);
+    if (!isValid) {
+      console.error("🚨 [DOKU Webhook] Signature TIDAK VALID:", { clientId, requestId, timestamp });
+      return c.text("Invalid Signature", 401);
+    }
+
+    // 3. Parse JSON payload
+    const payload = JSON.parse(rawBody);
+    const invoiceNumber = payload.order?.invoice_number;
+    const paymentStatus = (payload.payment?.status || payload.transaction?.status || "").toUpperCase();
+    const paymentChannel = payload.channel?.id || payload.acquirer?.id || "DOKU_VA_OR_QRIS";
+
+    console.log(`🔔 [DOKU Webhook] Notifikasi untuk ${invoiceNumber}: status=${paymentStatus}, channel=${paymentChannel}`);
+
+    if (!invoiceNumber) {
+      return c.text("Missing invoice_number", 400);
+    }
+
+    // 4. Cari transaksi di database (Idempotency Check)
+    const tx = await db.query.paymentTransactions.findFirst({
+      where: eq(paymentTransactions.invoiceNumber, invoiceNumber),
+    });
+
+    if (!tx) {
+      console.warn(`⚠️ [DOKU Webhook] Transaksi ${invoiceNumber} tidak ditemukan di database.`);
+      return c.text("OK", 200); // Return 200 agar DOKU tidak retry terus
+    }
+
+    if (tx.status === "SUCCESS") {
+      console.log(`ℹ️ [DOKU Webhook] Transaksi ${invoiceNumber} sudah diproses sebelumnya (Idempotent).`);
+      return c.text("OK", 200);
+    }
+
+    // 5. Update status transaksi
+    const isSuccess = paymentStatus === "SUCCESS";
+    const newTxStatus = isSuccess ? "SUCCESS" : paymentStatus === "EXPIRED" ? "EXPIRED" : "FAILED";
+
+    await db
+      .update(paymentTransactions)
+      .set({
+        status: newTxStatus,
+        paymentChannel,
+        webhookPayload: payload,
+        webhookReceivedAt: new Date(),
+        paidAt: isSuccess ? new Date() : null,
+        updatedAt: new Date(),
+      })
+      .where(eq(paymentTransactions.invoiceNumber, invoiceNumber));
+
+    // 6. Jalankan pemenuhan bisnis jika status SUCCESS
+    if (isSuccess) {
+      if (tx.transactionType === "EVENT_REGISTRATION" && tx.orderId) {
+        await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
+      } else if ((tx.transactionType === "KTA_ACTIVATION" || tx.transactionType === "KTA_RENEWAL") && tx.ktaMemberId) {
+        await fulfillKtaPayment(tx.ktaMemberId, {
+          paymentChannel,
+          transactionType: tx.transactionType,
+          amount: tx.amount,
+        });
+      } else if (tx.transactionType === "BUNDLE") {
+        if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
+        if (tx.ktaMemberId) await fulfillKtaPayment(tx.ktaMemberId, {
+          paymentChannel,
+          transactionType: "KTA_RENEWAL",
+          amount: 80000,
+        });
+      }
+    }
+
+    return c.text("OK", 200);
+  } catch (err: any) {
+    console.error("❌ [DOKU Webhook Exception]:", err);
+    return c.text("Internal Error", 500);
+  }
+});
+
+// ==========================================
+// 12. GET /payments/check-doku/:invoiceNumber (Status Inquiry)
+// ==========================================
+paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
+  try {
+    const invoiceNumber = c.req.param("invoiceNumber");
+    const tx = await db.query.paymentTransactions.findFirst({
+      where: eq(paymentTransactions.invoiceNumber, invoiceNumber),
+    });
+
+    if (!tx) {
+      return c.json({ success: false, message: "Transaksi tidak ditemukan." }, 404);
+    }
+
+    return c.json({
+      success: true,
+      data: {
+        invoiceNumber: tx.invoiceNumber,
+        status: tx.status,
+        amount: tx.amount,
+        paymentChannel: tx.paymentChannel,
+        paymentUrl: tx.dokuPaymentUrl,
+        paidAt: tx.paidAt,
+        isExpired: tx.dokuExpiredDate ? new Date(tx.dokuExpiredDate) < new Date() : false,
+      },
+    });
+  } catch (err: any) {
+    return c.json({ success: false, message: err.message }, 500);
+  }
+});
+
 

@@ -9,10 +9,12 @@ import {
   scoreRecords,
   rankings,
   aduanMatches,
+  ktaMembers,
+  paymentTransactions,
 } from "../db/schema";
 import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { rateLimiter } from "../middleware/rateLimit";
-import { eq, and, or, asc, inArray, ilike } from "drizzle-orm";
+import { eq, and, or, asc, desc, inArray, ilike } from "drizzle-orm";
 
 export const registerRouter = new Hono();
 
@@ -77,6 +79,22 @@ registerRouter.post("/", registerLimiter, async (c) => {
       const partWa = p.whatsapp || (isIndividu ? koordWa : null);
       const partMail = p.email || (isIndividu ? koordMail : null);
 
+      // Evaluasi evaluationTag otomatis jika event HYBRID/REQUIRED dan KTA aktif
+      let evaluationTag: string | null = p.evaluationTag || null;
+      const ktaCandidate = (p.noKta || p.kta || "").trim();
+      if (event.ktaRequirement !== "NOT_REQUIRED" && event.evaluationTagLabel && ktaCandidate) {
+        const ktaMember = await db.query.ktaMembers.findFirst({
+          where: eq(ktaMembers.ktaNumber, ktaCandidate),
+        });
+        const isAktif =
+          ktaMember &&
+          ktaMember.status === "ACTIVE" &&
+          (!ktaMember.validUntil || new Date(ktaMember.validUntil) >= new Date());
+        if (isAktif) {
+          evaluationTag = event.evaluationTagLabel;
+        }
+      }
+
       // Simpan atau update peserta di tabel participants
       let [participant] = await db
         .insert(participants)
@@ -96,6 +114,7 @@ registerRouter.post("/", registerLimiter, async (c) => {
           gender: p.gender || null,
           provinsi: partProv,
           kabupatenKota: partKabKota,
+          evaluationTag,
 
           // Data Pendaftaran Kolektif & Transaksi
           koordinatorName: koordName,
@@ -119,6 +138,7 @@ registerRouter.post("/", registerLimiter, async (c) => {
             noKta: p.noKta || p.kta || null,
             provinsi: partProv,
             kabupatenKota: partKabKota,
+            evaluationTag,
             koordinatorName: koordName,
             koordinatorWhatsapp: koordWa,
             koordinatorEmail: koordMail,
@@ -837,8 +857,14 @@ registerRouter.post("/dashboard-data", async (c) => {
       };
     });
 
+    const targetOrderId = allOrderParts[0]?.orderId || id;
+    const latestTx = await db.query.paymentTransactions.findFirst({
+      where: eq(paymentTransactions.orderId, targetOrderId),
+      orderBy: [desc(paymentTransactions.createdAt)],
+    });
+
     const payload = {
-      orderId: allOrderParts[0]?.orderId || id,
+      orderId: targetOrderId,
       statusTagihan: primaryStatus,
       buktiUrl: primaryBukti,
       total: primaryTotal,
@@ -851,6 +877,11 @@ registerRouter.post("/dashboard-data", async (c) => {
       isFreeBypass,
       eventSlug: eventInfo?.slug || null,
       eventName: eventInfo?.name || null,
+      paymentMethod: eventInfo?.paymentMethod || "MANUAL",
+      ktaRequirement: eventInfo?.ktaRequirement || "NOT_REQUIRED",
+      evaluationTagLabel: eventInfo?.evaluationTagLabel || null,
+      dokuPaymentUrl: latestTx?.status === "WAITING_PAYMENT" ? latestTx.dokuPaymentUrl : null,
+      invoiceNumber: latestTx?.invoiceNumber || null,
       certificateConfig: (eventInfo?.config as any)?.certificate || null,
       participants: participantsList,
     };
