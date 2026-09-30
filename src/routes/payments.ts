@@ -1260,7 +1260,7 @@ paymentsRouter.post("/kta-checkout", async (c) => {
 paymentsRouter.post("/bundle-checkout", async (c) => {
   try {
     const body = await c.req.json();
-    const { orderId, bundleType, ktaMemberId, eventAmount, callbackUrlResult } = body;
+    const { orderId, bundleType, ktaMemberId, bundleItems, eventAmount, callbackUrlResult } = body;
 
     if (!orderId) {
       return c.json({ success: false, message: "orderId wajib diisi." }, 400);
@@ -1275,73 +1275,101 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
     }
 
     const firstPart = participantsInOrder[0];
-    const isExplicitNew = bundleType === "NEW";
-    const hasKtaInput = ktaMemberId && ktaMemberId !== "-" && ktaMemberId !== "--" && ktaMemberId !== "0" && ktaMemberId !== "member-auto";
 
-    let finalKtaMemberId: string | null = null;
-    let bundleFee = 0;
-    let isActualNew = true;
+    // Dukung bundleItems (kolektif/multi-peserta) atau fallback ke single item
+    const itemsToProcess: any[] = Array.isArray(bundleItems) && bundleItems.length > 0
+      ? bundleItems
+      : [{
+          name: firstPart.name,
+          whatsapp: firstPart.whatsapp || firstPart.koordinatorWhatsapp,
+          email: firstPart.email || firstPart.koordinatorEmail,
+          klub: firstPart.klub,
+          provinsi: firstPart.provinsi,
+          kabupatenKota: firstPart.kabupatenKota,
+          asalSekolah: firstPart.asalSekolah,
+          nisn: firstPart.nisn,
+          bundleType: bundleType || "NEW",
+          noKta: ktaMemberId,
+        }];
 
-    if (!isExplicitNew && hasKtaInput) {
-      // Perpanjangan KTA: cari member yang sudah ada di database
-      const member = await db.query.ktaMembers.findFirst({
-        where: or(
-          eq(ktaMembers.id, ktaMemberId),
-          eq(ktaMembers.ktaNumber, ktaMemberId)
-        ),
-      });
+    let totalBundleFee = 0;
+    const finalKtaMemberIds: string[] = [];
+    let hasAnyNew = false;
+    let hasAnyRenewal = false;
 
-      if (member) {
-        finalKtaMemberId = member.id;
-        bundleFee = parseInt(process.env.KTA_PRICE_RENEWAL || "80000");
-        isActualNew = false;
+    for (const item of itemsToProcess) {
+      const isItemNew = item.bundleType === "NEW";
+      const itemKta = item.noKta && item.noKta !== "-" && item.noKta !== "--" && item.noKta !== "0" && item.noKta !== "member-auto"
+        ? String(item.noKta).trim()
+        : null;
+
+      let memberIdForThisItem: string | null = null;
+      let itemFee = 0;
+
+      if (!isItemNew && itemKta) {
+        const existingMember = await db.query.ktaMembers.findFirst({
+          where: or(
+            eq(ktaMembers.id, itemKta),
+            eq(ktaMembers.ktaNumber, itemKta)
+          ),
+        });
+
+        if (existingMember) {
+          memberIdForThisItem = existingMember.id;
+          itemFee = parseInt(process.env.KTA_PRICE_RENEWAL || "80000");
+          hasAnyRenewal = true;
+        } else {
+          itemFee = parseInt(process.env.KTA_PRICE_ACTIVATION || "125000");
+          hasAnyNew = true;
+        }
       } else {
-        // Jika nomor KTA tidak ditemukan dalam database, otomatis dialihkan ke Pembuatan KTA Baru
-        bundleFee = parseInt(process.env.KTA_PRICE_ACTIVATION || "125000");
-        isActualNew = true;
+        itemFee = parseInt(process.env.KTA_PRICE_ACTIVATION || "125000");
+        hasAnyNew = true;
       }
-    } else {
-      // Pembuatan KTA Baru
-      bundleFee = parseInt(process.env.KTA_PRICE_ACTIVATION || "125000");
-      isActualNew = true;
-    }
 
-    // Jika KTA Baru (atau belum ada finalKtaMemberId), buat record pengajuan KTA di kta_members
-    if (!finalKtaMemberId) {
-      const cleanPhone = firstPart.whatsapp || firstPart.koordinatorWhatsapp || "";
-      const existingPending = await db.query.ktaMembers.findFirst({
-        where: and(
-          eq(ktaMembers.name, firstPart.name),
-          cleanPhone ? eq(ktaMembers.whatsapp, cleanPhone) : undefined
-        ),
-      });
+      if (!memberIdForThisItem) {
+        const cleanName = item.name?.trim() || firstPart.name;
+        const cleanPhone = item.whatsapp || firstPart.whatsapp || firstPart.koordinatorWhatsapp || "";
 
-      if (existingPending) {
-        finalKtaMemberId = existingPending.id;
-      } else {
-        const [createdMember] = await db
-          .insert(ktaMembers)
-          .values({
-            name: firstPart.name,
-            email: firstPart.email || firstPart.koordinatorEmail || "",
-            whatsapp: cleanPhone,
-            kontingen: firstPart.klub || "",
-            provinsi: firstPart.provinsi || "",
-            kabupatenKota: firstPart.kabupatenKota || "",
-            asalSekolah: firstPart.asalSekolah || "",
-            nisn: firstPart.nisn || "",
-            status: "PENDING_PAYMENT",
-            membershipDuration: "1_TAHUN",
-            memberRole: "ANGGOTA",
-          })
-          .returning();
-        finalKtaMemberId = createdMember.id;
+        const existingPending = await db.query.ktaMembers.findFirst({
+          where: and(
+            eq(ktaMembers.name, cleanName),
+            cleanPhone ? eq(ktaMembers.whatsapp, cleanPhone) : undefined
+          ),
+        });
+
+        if (existingPending) {
+          memberIdForThisItem = existingPending.id;
+        } else {
+          const [createdMember] = await db
+            .insert(ktaMembers)
+            .values({
+              name: cleanName,
+              email: item.email || firstPart.email || firstPart.koordinatorEmail || "",
+              whatsapp: cleanPhone,
+              kontingen: item.klub || firstPart.klub || "",
+              provinsi: item.provinsi || firstPart.provinsi || "",
+              kabupatenKota: item.kabupatenKota || firstPart.kabupatenKota || "",
+              asalSekolah: item.asalSekolah || firstPart.asalSekolah || "",
+              nisn: item.nisn || firstPart.nisn || "",
+              status: "PENDING_PAYMENT",
+              membershipDuration: "1_TAHUN",
+              memberRole: "ANGGOTA",
+            })
+            .returning();
+          memberIdForThisItem = createdMember.id;
+        }
+      }
+
+      totalBundleFee += itemFee;
+      if (memberIdForThisItem) {
+        finalKtaMemberIds.push(memberIdForThisItem);
       }
     }
 
     const baseEventPrice = eventAmount ? Number(eventAmount) : Number(firstPart.totalPrice) || 185000;
-    const totalBundleAmount = baseEventPrice + bundleFee;
-    const txType = isActualNew ? "BUNDLE_NEW" : "BUNDLE_RENEWAL";
+    const totalBundleAmount = baseEventPrice + totalBundleFee;
+    const txType = (hasAnyNew && hasAnyRenewal) ? "BUNDLE" : hasAnyRenewal ? "BUNDLE_RENEWAL" : "BUNDLE_NEW";
 
     const invoiceNumber = `INV-BDL-${orderId}-${Date.now().toString().slice(-6)}`;
 
@@ -1361,7 +1389,7 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       invoiceNumber,
       transactionType: txType,
       participantId: firstPart.id,
-      ktaMemberId: finalKtaMemberId,
+      ktaMemberId: finalKtaMemberIds[0] || null,
       eventId: firstPart.eventId,
       orderId,
       amount: totalBundleAmount,
@@ -1370,6 +1398,7 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       dokuExpiredDate: parseSafeDate(dokuResult.expiredDate),
       dokuRequestId: dokuResult.requestId,
       status: "WAITING_PAYMENT",
+      webhookPayload: { bundleKtaMemberIds: finalKtaMemberIds },
     });
 
     return c.json({
@@ -1437,12 +1466,21 @@ paymentsRouter.post("/doku-notify", async (c) => {
     const isSuccess = paymentStatus === "SUCCESS";
     const newTxStatus = isSuccess ? "SUCCESS" : paymentStatus === "EXPIRED" ? "EXPIRED" : "FAILED";
 
+    const existingPayload = (tx.webhookPayload as any) || {};
+    const bundleKtaMemberIds: string[] = Array.isArray(existingPayload?.bundleKtaMemberIds) && existingPayload.bundleKtaMemberIds.length > 0
+      ? existingPayload.bundleKtaMemberIds
+      : (tx.ktaMemberId ? [tx.ktaMemberId] : []);
+
     await db
       .update(paymentTransactions)
       .set({
         status: newTxStatus,
         paymentChannel,
-        webhookPayload: payload,
+        webhookPayload: {
+          ...existingPayload,
+          ...payload,
+          bundleKtaMemberIds,
+        },
         webhookReceivedAt: new Date(),
         paidAt: isSuccess ? new Date() : null,
         updatedAt: new Date(),
@@ -1464,13 +1502,17 @@ paymentsRouter.post("/doku-notify", async (c) => {
         tx.transactionType === "BUNDLE_NEW" ||
         tx.transactionType === "BUNDLE_RENEWAL"
       ) {
-        const isNewKta = tx.transactionType === "BUNDLE_NEW";
         if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
-        if (tx.ktaMemberId) {
-          await fulfillKtaPayment(tx.ktaMemberId, {
+        
+        for (const mId of bundleKtaMemberIds) {
+          const member = await db.query.ktaMembers.findFirst({
+            where: eq(ktaMembers.id, mId),
+          });
+          const isRenewal = member?.status === "BERAKHIR" || Boolean(member?.ktaNumber);
+          await fulfillKtaPayment(mId, {
             paymentChannel,
-            transactionType: isNewKta ? "KTA_ACTIVATION" : "KTA_RENEWAL",
-            amount: isNewKta ? 125000 : 80000,
+            transactionType: isRenewal ? "KTA_RENEWAL" : "KTA_ACTIVATION",
+            amount: isRenewal ? 80000 : 125000,
           });
         }
       }
