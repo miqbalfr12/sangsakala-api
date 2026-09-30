@@ -127,11 +127,21 @@ export class DokuCheckoutService {
     }
 
     const data = await response.json();
-    console.log("🔍 [DOKU Checkout Raw Response]:", JSON.stringify(data, null, 2));
     const payment = data.response?.payment || data.payment || {};
     const paymentUrl = payment.url || data.response?.order?.url || data.payment_url || "";
     const tokenId = payment.token_id || data.token_id || "";
-    const expiredDate = payment.expired_date || data.expired_date || "";
+    let expiredDate = payment.expired_datetime || data.expired_datetime || "";
+    if (!expiredDate && (payment.expired_date || data.expired_date)) {
+      const s = String(payment.expired_date || data.expired_date);
+      if (/^\d{14}$/.test(s)) {
+        expiredDate = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(8, 10)}:${s.slice(10, 12)}:${s.slice(12, 14)}+07:00`;
+      } else {
+        expiredDate = s;
+      }
+    }
+    if (!expiredDate) {
+      expiredDate = new Date(Date.now() + (params.dueDateMinutes ?? 120) * 60 * 1000).toISOString();
+    }
 
     if (!paymentUrl) {
       console.error("🚨 DOKU Response did not contain payment URL:", data);

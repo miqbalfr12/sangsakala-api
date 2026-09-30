@@ -20,6 +20,18 @@ import { eq, and, ne, sql, desc, or } from "drizzle-orm";
 
 export const paymentsRouter = new Hono();
 
+function parseSafeDate(dateVal?: string | Date | null): Date {
+  if (!dateVal) return new Date(Date.now() + 2 * 60 * 60 * 1000);
+  if (dateVal instanceof Date && !isNaN(dateVal.getTime())) return dateVal;
+  const s = String(dateVal);
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) return parsed;
+  if (/^\d{14}$/.test(s)) {
+    return new Date(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(8, 10)}:${s.slice(10, 12)}:${s.slice(12, 14)}+07:00`);
+  }
+  return new Date(Date.now() + 2 * 60 * 60 * 1000);
+}
+
 const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 
 // ==========================================
@@ -1141,7 +1153,7 @@ paymentsRouter.post("/checkout", async (c) => {
       amount: payableAmount,
       dokuTokenId: dokuResult.tokenId,
       dokuPaymentUrl: dokuResult.paymentUrl,
-      dokuExpiredDate: new Date(dokuResult.expiredDate),
+      dokuExpiredDate: parseSafeDate(dokuResult.expiredDate),
       dokuRequestId: dokuResult.requestId,
       status: "WAITING_PAYMENT",
     });
@@ -1223,7 +1235,7 @@ paymentsRouter.post("/kta-checkout", async (c) => {
       amount,
       dokuTokenId: dokuResult.tokenId,
       dokuPaymentUrl: dokuResult.paymentUrl,
-      dokuExpiredDate: new Date(dokuResult.expiredDate),
+      dokuExpiredDate: parseSafeDate(dokuResult.expiredDate),
       dokuRequestId: dokuResult.requestId,
       status: "WAITING_PAYMENT",
     });
@@ -1355,7 +1367,7 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       amount: totalBundleAmount,
       dokuTokenId: dokuResult.tokenId,
       dokuPaymentUrl: dokuResult.paymentUrl,
-      dokuExpiredDate: new Date(dokuResult.expiredDate),
+      dokuExpiredDate: parseSafeDate(dokuResult.expiredDate),
       dokuRequestId: dokuResult.requestId,
       status: "WAITING_PAYMENT",
     });
