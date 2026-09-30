@@ -127,10 +127,21 @@ export class DokuCheckoutService {
     }
 
     const data = await response.json();
+    console.log("🔍 [DOKU Checkout Raw Response]:", JSON.stringify(data, null, 2));
+    const payment = data.response?.payment || data.payment || {};
+    const paymentUrl = payment.url || data.response?.order?.url || data.payment_url || "";
+    const tokenId = payment.token_id || data.token_id || "";
+    const expiredDate = payment.expired_date || data.expired_date || "";
+
+    if (!paymentUrl) {
+      console.error("🚨 DOKU Response did not contain payment URL:", data);
+      throw new Error("Gagal memperoleh URL pembayaran dari DOKU.");
+    }
+
     return {
-      paymentUrl: data.payment.url,
-      tokenId: data.payment.token_id,
-      expiredDate: data.payment.expired_date,
+      paymentUrl,
+      tokenId,
+      expiredDate,
       requestId,
     };
   }
