@@ -904,7 +904,7 @@ paymentsRouter.post("/free-bypass", async (c) => {
 // ==========================================
 export async function fulfillEventRegistrationPayment(
   targetId: string,
-  options: { paymentChannel?: string; verifiedBy?: string } = {}
+  options: { paymentChannel?: string; verifiedBy?: string; amount?: number } = {}
 ) {
   let affectedParticipants = await db.query.participants.findMany({
     where: eq(participants.orderId, targetId),
@@ -972,7 +972,15 @@ export async function fulfillEventRegistrationPayment(
       ? await db.query.events.findFirst({ where: eq(events.id, firstPart.eventId) })
       : null;
     const eventName = eventInfo?.name || "Event Panahan FESPATI";
-    const dashboardUrl = `https://sangsakala.com/checkout/success?order=${firstPart.orderId}`;
+    const eventSlug = eventInfo?.slug || "scoring-day-selekcab-garut-2026";
+
+    // Jika peserta hanya 1, link langsung ke dashboard peserta (?peserta=P-XXXXXX)
+    // Jika kolektif / lebih dari 1, link ke dashboard kolektif (?kolektif=ORD-XXXXXX)
+    const isSingle = affectedParticipants.length === 1;
+    const dashboardParam = isSingle && firstPart.uniqueId
+      ? `peserta=${firstPart.uniqueId}`
+      : `kolektif=${firstPart.orderId}`;
+    const dashboardUrl = `https://${eventSlug}.sangsakala.com/dashboard?${dashboardParam}`;
 
     const waMsg = `🏹 *PEMBAYARAN BERHASIL — SANGSAKALA*
 
@@ -993,6 +1001,74 @@ _Panitia Pelaksana & Tim IT Sangsakala_`;
     sendWhatsAppMessage(targetPhone, waMsg).catch((err) =>
       console.warn("⚠️ [Fulfill Event] Gagal kirim WA notifikasi:", err)
     );
+  }
+
+  // 2. Notifikasi Uang Masuk ke WAG Panitia Event
+  try {
+    const eventInfo = firstPart?.eventId
+      ? await db.query.events.findFirst({ where: eq(events.id, firstPart.eventId) })
+      : null;
+    const eventName = eventInfo?.name || "Event Panahan FESPATI";
+    const eventConfig = (eventInfo?.config as any) || {};
+
+    let wagPanitia = eventConfig?.wagNotification || eventConfig?.wagGroup;
+    if (!wagPanitia && Array.isArray(eventConfig?.contacts)) {
+      const found = eventConfig.contacts.find((c: any) =>
+        c.phone && (c.phone.endsWith("@g.us") || c.phone.startsWith("120363"))
+      );
+      if (found?.phone) wagPanitia = found.phone;
+    }
+    if (!wagPanitia) {
+      const slug = (eventInfo?.slug || "").toLowerCase();
+      if (slug.includes("selekcab") || slug.includes("scoring-day")) {
+        wagPanitia = "120363429580179622@g.us";
+      } else if (slug.includes("ihc") || slug.includes("horsebow")) {
+        wagPanitia = "120363413734879078@g.us";
+      } else {
+        wagPanitia = process.env.WAG_EVENT_NOTIFICATION || "120363429580179622@g.us";
+      }
+    }
+
+    if (wagPanitia && firstPart) {
+      let participantsSummary = "";
+      affectedParticipants.forEach((p, idx) => {
+        participantsSummary += `[${p.uniqueId}] ${p.name}\n`;
+      });
+
+      const totalAmount = options.amount
+        ? options.amount
+        : affectedParticipants.reduce((sum, p) => sum + (p.totalPrice || 0), 0);
+      const totalPaidStr = `Rp ${Number(totalAmount).toLocaleString("id-ID")}`;
+
+      const adminPanitiaMsg = `💰 *PEMBAYARAN DITERIMA (LUNAS)!* 💰
+
+Alhamdulillah, ada pembayaran masuk untuk event *${eventName}*.
+
+Order ID: ${firstPart.orderId}
+> Tipe: ${firstPart.registrationType || "Individu"}
+Penanggung Jawab: ${firstPart.koordinatorName || firstPart.name}
+> Klub: ${firstPart.kontingen || firstPart.koordinatorKlub || "-"}
+> Wilayah: ${[firstPart.kabupatenKota, firstPart.provinsi].filter(Boolean).join(", ") || "-"}
+> WhatsApp: ${firstPart.koordinatorWhatsapp || firstPart.whatsapp || "-"}
+
+DATA PESERTA:
+${participantsSummary}
+Total Tagihan: *${totalPaidStr}*
+> Metode/Channel: ${options.paymentChannel || "DOKU Payment Gateway"}
+> Status: *LUNAS (Terverifikasi Otomatis)*
+
+Bantalan (G-BT) dan E-Ticket telah otomatis diterbitkan oleh sistem.
+Pantau data selengkapnya di Dashboard Panitia:
+🔗 https://admin.sangsakala.com
+
+_Sistem Notifikasi Otomatis Sangsakala_`;
+
+      sendWhatsAppMessage(wagPanitia, adminPanitiaMsg).catch((err) =>
+        console.warn(`⚠️ [Fulfill Event] Gagal kirim WA ke WAG Panitia (${wagPanitia}):`, err)
+      );
+    }
+  } catch (wagErr) {
+    console.warn("⚠️ [Fulfill Event] Error preparing panitia notification:", wagErr);
   }
 
   return { success: true, count: affectedParticipants.length };
@@ -1057,12 +1133,28 @@ _Pengurus FESPATI Kabupaten Garut_`;
 
   // 2. Tembusan Laporan ke WhatsApp Group Pengurus FESPATI Garut (Fire-and-Forget)
   const WAG_PENGURUS_KTA = process.env.WAG_KTA_NOTIFICATION || "120363428855563202@g.us";
+
+  let clubDisplay = member.kontingen || (member as any).clubName || "";
+  if (!clubDisplay || clubDisplay === "-") {
+    const relatedPart = await db.query.participants.findFirst({
+      where: eq(participants.name, member.name),
+    });
+    clubDisplay = relatedPart?.kontingen || relatedPart?.koordinatorKlub || "-";
+    if (clubDisplay && clubDisplay !== "-" && !member.kontingen) {
+      await db
+        .update(ktaMembers)
+        .set({ kontingen: clubDisplay })
+        .where(eq(ktaMembers.id, ktaMemberId))
+        .catch(() => {});
+    }
+  }
+
   const groupMsg = `🔔 *NOTIFIKASI PEMBAYARAN KTA — PENGURUS FESPATI GARUT*
 
 Alhamdulillah, telah diterima pembayaran biaya KTA:
 👤 *Nama Anggota*: ${member.name}
 🪪 *Nomor KTA*: ${member.ktaNumber || "(Pengajuan Baru)"}
-🏹 *Klub/Pangkalan*: ${member.clubName || "-"}
+🏹 *Klub/Pangkalan*: ${clubDisplay || "-"}
 📱 *No. WhatsApp*: ${member.whatsapp || "-"}
 🏷️ *Jenis Pengajuan*: ${tipeKta}
 💰 *Nominal*: ${nominalStr}
@@ -1349,6 +1441,14 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
 
         if (existingPending) {
           memberIdForThisItem = existingPending.id;
+          const clubToSet = item.klub || item.kontingen || firstPart.kontingen || firstPart.koordinatorKlub || "";
+          if (clubToSet && (!existingPending.kontingen || existingPending.kontingen === "-")) {
+            await db
+              .update(ktaMembers)
+              .set({ kontingen: clubToSet })
+              .where(eq(ktaMembers.id, existingPending.id))
+              .catch(() => {});
+          }
         } else {
           const [createdMember] = await db
             .insert(ktaMembers)
@@ -1356,9 +1456,9 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
               name: cleanName,
               email: item.email || firstPart.email || firstPart.koordinatorEmail || "",
               whatsapp: cleanPhone,
-              kontingen: item.klub || firstPart.klub || "",
-              provinsi: item.provinsi || firstPart.provinsi || "",
-              kabupatenKota: item.kabupatenKota || firstPart.kabupatenKota || "",
+              kontingen: item.klub || item.kontingen || firstPart.kontingen || firstPart.koordinatorKlub || "",
+              provinsi: item.provinsi || firstPart.provinsi || firstPart.koordinatorProvinsi || "",
+              kabupatenKota: item.kabupatenKota || firstPart.kabupatenKota || firstPart.koordinatorKabupatenKota || "",
               asalSekolah: item.asalSekolah || firstPart.asalSekolah || "",
               nisn: item.nisn || firstPart.nisn || "",
               status: "PENDING_PAYMENT",
@@ -1509,7 +1609,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
     // 6. Jalankan pemenuhan bisnis jika status SUCCESS
     if (isSuccess) {
       if (tx.transactionType === "EVENT_REGISTRATION" && tx.orderId) {
-        await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
+        await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel, amount: tx.amount });
       } else if ((tx.transactionType === "KTA_ACTIVATION" || tx.transactionType === "KTA_RENEWAL") && tx.ktaMemberId) {
         await fulfillKtaPayment(tx.ktaMemberId, {
           paymentChannel,
@@ -1521,7 +1621,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
         tx.transactionType === "BUNDLE_NEW" ||
         tx.transactionType === "BUNDLE_RENEWAL"
       ) {
-        if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
+        if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel, amount: tx.amount });
         
         for (const mId of bundleKtaMemberIds) {
           const member = await db.query.ktaMembers.findFirst({
@@ -1604,7 +1704,7 @@ paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
 
           // Jalankan pemenuhan
           if (tx.transactionType === "EVENT_REGISTRATION" && tx.orderId) {
-            await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
+            await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel, amount: tx.amount });
           } else if ((tx.transactionType === "KTA_ACTIVATION" || tx.transactionType === "KTA_RENEWAL") && tx.ktaMemberId) {
             await fulfillKtaPayment(tx.ktaMemberId, {
               paymentChannel,
@@ -1616,7 +1716,7 @@ paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
             tx.transactionType === "BUNDLE_NEW" ||
             tx.transactionType === "BUNDLE_RENEWAL"
           ) {
-            if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel });
+            if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel, amount: tx.amount });
             for (const mId of bundleKtaMemberIds) {
               const member = await db.query.ktaMembers.findFirst({
                 where: eq(ktaMembers.id, mId),
