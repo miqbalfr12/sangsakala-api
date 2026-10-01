@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { paymentLogger } from "../utils/logger";
 import { z } from "zod";
 import { createHmac } from "node:crypto";
 import { db } from "../db";
@@ -364,7 +365,7 @@ paymentsRouter.get("/pending", async (c) => {
       },
     });
   } catch (error: any) {
-    console.error("❌ [Payments Pending Error]:", error);
+    paymentLogger.error("❌ [Payments Pending Error]:", error);
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
@@ -521,7 +522,7 @@ paymentsRouter.post("/validate", async (c) => {
       participants: participantsPayload,
     });
   } catch (error: any) {
-    console.error("❌ [Validate Payment Error]:", error);
+    paymentLogger.error("❌ [Validate Payment Error]:", error);
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
@@ -623,7 +624,7 @@ paymentsRouter.post("/reject", async (c) => {
       waSent,
     });
   } catch (error: any) {
-    console.error("❌ [Reject Payment Error]:", error);
+    paymentLogger.error("❌ [Reject Payment Error]:", error);
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
@@ -755,7 +756,7 @@ paymentsRouter.post("/upload-bukti", async (c) => {
       participants: participantDetails,
     });
   } catch (error: any) {
-    console.error("❌ [Upload Bukti Error]:", error);
+    paymentLogger.error("❌ [Upload Bukti Error]:", error);
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
@@ -869,7 +870,7 @@ paymentsRouter.post("/free-bypass", async (c) => {
       isFreeBypass: !!isFree,
     });
   } catch (error: any) {
-    console.error("❌ [Free Bypass Error]:", error);
+    paymentLogger.error("❌ [Free Bypass Error]:", error);
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
@@ -915,6 +916,32 @@ export async function fulfillEventRegistrationPayment(
   let outstandingBeforeFulfill = 0;
   let underpaidBlocked = false;
 
+  const firstPart = affectedParticipants[0];
+
+  // Ambil data transaksi & KTA bundling lebih awal agar harganya bisa dihitung di Guard
+  const latestTx = firstPart ? await db.query.paymentTransactions.findFirst({
+    where: eq(paymentTransactions.orderId, firstPart.orderId),
+    orderBy: [desc(paymentTransactions.createdAt)],
+  }) : null;
+
+  const bundleKtaMemberIds: string[] = Array.isArray((latestTx?.webhookPayload as any)?.bundleKtaMemberIds)
+    ? (latestTx?.webhookPayload as any).bundleKtaMemberIds
+    : (latestTx?.ktaMemberId ? [latestTx.ktaMemberId] : []);
+
+  let relatedKtaMembers: any[] = [];
+  if (bundleKtaMemberIds.length > 0) {
+    relatedKtaMembers = await db.query.ktaMembers.findMany({
+      where: inArray(ktaMembers.id, bundleKtaMemberIds),
+    });
+  }
+  const partNames = affectedParticipants.map((p) => (p.name || "").trim().toLowerCase());
+  if (relatedKtaMembers.length === 0 && partNames.length > 0) {
+    const allMembers = await db.query.ktaMembers.findMany();
+    relatedKtaMembers = allMembers.filter((m) =>
+      partNames.includes((m.name || "").trim().toLowerCase())
+    );
+  }
+
   if (paidAmount != null && Number.isFinite(paidAmount)) {
     const allCatsForGuard = await db.query.eventCategories.findMany();
     const catMapForGuard = new Map(allCatsForGuard.map((c) => [c.id, c]));
@@ -930,6 +957,18 @@ export async function fulfillEventRegistrationPayment(
         const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
         const nominalPrice = isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000;
         outstandingBeforeFulfill += cat?.price ?? nominalPrice;
+      }
+    }
+
+    // Tambahkan harga KTA bundling ke outstanding (Sisa Tagihan Seharusnya)
+    for (const km of relatedKtaMembers) {
+      // Jika KTA belum dilunaskan (masih TERDAFTAR atau EXPIRED), ikut ditagihkan
+      if (km.status !== "DALAM_PENGAJUAN" && km.status !== "AKTIF") {
+        const isRenewal = Boolean(km.ktaNumber && km.ktaNumber !== "-" && km.ktaNumber !== "--");
+        const ktaPrice = isRenewal 
+          ? parseInt(process.env.KTA_PRICE_RENEWAL || "80000")
+          : parseInt(process.env.KTA_PRICE_ACTIVATION || "125000");
+        outstandingBeforeFulfill += ktaPrice;
       }
     }
 
@@ -1031,12 +1070,11 @@ _Sistem Notifikasi Otomatis Sangsakala_`;
     try {
       await autoPackCategoryGBT(catId);
     } catch (err) {
-      console.error(`❌ [Fulfill Event] Error auto-pack GBT cat ${catId}:`, err);
+      paymentLogger.error(`❌ [Fulfill Event] Error auto-pack GBT cat ${catId}:`, err);
     }
   }
 
   // Kirim WhatsApp e-ticket otomatis
-  const firstPart = affectedParticipants[0];
   const targetPhone = firstPart?.koordinatorWhatsapp || firstPart?.whatsapp;
 
   // Siapkan data detail peserta, kategori, dan bundling KTA untuk format WA lengkap
@@ -1053,30 +1091,6 @@ _Sistem Notifikasi Otomatis Sangsakala_`;
 
   const allCats = await db.query.eventCategories.findMany();
   const catMap = new Map(allCats.map((c) => [c.id, c]));
-
-  // Ambil data transaksi & KTA bundling
-  const latestTx = await db.query.paymentTransactions.findFirst({
-    where: eq(paymentTransactions.orderId, firstPart.orderId),
-    orderBy: [desc(paymentTransactions.createdAt)],
-  });
-
-  const bundleKtaMemberIds: string[] = Array.isArray((latestTx?.webhookPayload as any)?.bundleKtaMemberIds)
-    ? (latestTx?.webhookPayload as any).bundleKtaMemberIds
-    : (latestTx?.ktaMemberId ? [latestTx.ktaMemberId] : []);
-
-  let relatedKtaMembers: any[] = [];
-  if (bundleKtaMemberIds.length > 0) {
-    relatedKtaMembers = await db.query.ktaMembers.findMany({
-      where: inArray(ktaMembers.id, bundleKtaMemberIds),
-    });
-  }
-  const partNames = affectedParticipants.map((p) => (p.name || "").trim().toLowerCase());
-  if (relatedKtaMembers.length === 0 && partNames.length > 0) {
-    const allMembers = await db.query.ktaMembers.findMany();
-    relatedKtaMembers = allMembers.filter((m) =>
-      partNames.includes((m.name || "").trim().toLowerCase())
-    );
-  }
 
   let participantsDetailStr = "";
   const bundledParticipants: { name: string; action: string }[] = [];
@@ -1647,7 +1661,7 @@ _Link berlaku selama 2 jam._`;
       invoiceNumber,
     });
   } catch (err: any) {
-    console.error("❌ [Checkout Error]:", err);
+    paymentLogger.error("❌ [Checkout Error]:", err);
     return c.json({ success: false, message: err.message || "Gagal membuat sesi pembayaran DOKU." }, 500);
   }
 });
@@ -1720,7 +1734,7 @@ paymentsRouter.post("/kta-checkout", async (c) => {
       amount,
     });
   } catch (err: any) {
-    console.error("❌ [KTA Checkout Error]:", err);
+    paymentLogger.error("❌ [KTA Checkout Error]:", err);
     return c.json({ success: false, message: err.message || "Gagal membuat sesi pembayaran KTA." }, 500);
   }
 });
@@ -2006,7 +2020,7 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       amount: totalBundleAmount,
     });
   } catch (err: any) {
-    console.error("❌ [Bundle Checkout Error]:", err);
+    paymentLogger.error("❌ [Bundle Checkout Error]:", err);
     return c.json({ success: false, message: err.message || "Gagal membuat sesi bundling." }, 500);
   }
 });
@@ -2043,7 +2057,7 @@ async function sendWebhookDebugToWa(data: {
   msg += `\n_Sistem Notifikasi Debug Sangsakala API_`;
 
   sendWhatsAppMessage(DEBUG_ADMIN_PHONE, msg).catch((err) =>
-    console.error("⚠️ [Debug Alert WA] Gagal kirim ke WhatsApp:", err)
+    paymentLogger.error("⚠️ [Debug Alert WA] Gagal kirim ke WhatsApp:", err)
   );
 }
 
@@ -2056,16 +2070,16 @@ paymentsRouter.get("/doku-notify", async (c) => {
 });
 
 paymentsRouter.post("/doku-notify", async (c) => {
-  console.log("==================================================");
-  console.log(`📥 [DOKU Webhook] INCOMING POST ${c.req.path} at ${new Date().toISOString()}`);
+  paymentLogger.info("==================================================");
+  paymentLogger.info(`📥 [DOKU Webhook] INCOMING POST ${c.req.path} at ${new Date().toISOString()}`);
   let rawBody = "";
   try {
     const allHeaders = c.req.header();
-    console.log("📥 [DOKU Webhook Headers]:", JSON.stringify(allHeaders, null, 2));
+    paymentLogger.info("📥 [DOKU Webhook Headers]:", JSON.stringify(allHeaders, null, 2));
 
     // 1. Ambil RAW text body (Kritis: jangan panggil c.req.json() dulu agar bytes utuh untuk digest)
     rawBody = await c.req.text();
-    console.log("📥 [DOKU Webhook Raw Body]:", rawBody);
+    paymentLogger.info("📥 [DOKU Webhook Raw Body]:", rawBody);
 
     const signature = c.req.header("signature") || c.req.header("Signature") || "";
     const clientId = c.req.header("client-id") || c.req.header("Client-Id") || "";
@@ -2083,7 +2097,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
     );
 
     if (!verifyRes.isValid) {
-      console.error("🚨 [DOKU Webhook] Signature TIDAK VALID!", {
+      paymentLogger.error("🚨 [DOKU Webhook] Signature TIDAK VALID!", {
         reason: verifyRes.reason,
         debug: verifyRes.debug,
       });
@@ -2108,14 +2122,14 @@ paymentsRouter.post("/doku-notify", async (c) => {
       return c.text("Invalid Signature", 401);
     }
 
-    console.log("✅ [DOKU Webhook] Signature VALID! Memproses payload...");
+    paymentLogger.info("✅ [DOKU Webhook] Signature VALID! Memproses payload...");
 
     // 3. Parse JSON payload
     let payload: any;
     try {
       payload = JSON.parse(rawBody);
     } catch (parseErr: any) {
-      console.error("🚨 [DOKU Webhook] JSON Parse Error:", parseErr);
+      paymentLogger.error("🚨 [DOKU Webhook] JSON Parse Error:", parseErr);
       sendWebhookDebugToWa({
         title: "Payload Body Bukan Format JSON Valid",
         errorType: "INVALID_JSON_BODY",
@@ -2133,7 +2147,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
     const paymentStatus = (payload.payment?.status || payload.transaction?.status || "").toUpperCase();
     const paymentChannel = payload.channel?.id || payload.acquirer?.id || "DOKU_VA_OR_QRIS";
 
-    console.log(`🔔 [DOKU Webhook] Notifikasi untuk ${invoiceNumber}: status=${paymentStatus}, channel=${paymentChannel}`);
+    paymentLogger.info(`🔔 [DOKU Webhook] Notifikasi untuk ${invoiceNumber}: status=${paymentStatus}, channel=${paymentChannel}`);
 
     if (!invoiceNumber) {
       sendWebhookDebugToWa({
@@ -2169,7 +2183,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
     }
 
     if (tx.status === "SUCCESS") {
-      console.log(`ℹ️ [DOKU Webhook] Transaksi ${invoiceNumber} sudah diproses sebelumnya (Idempotent).`);
+      paymentLogger.info(`ℹ️ [DOKU Webhook] Transaksi ${invoiceNumber} sudah diproses sebelumnya (Idempotent).`);
       return c.text("OK", 200);
     }
 
@@ -2233,7 +2247,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
 
     return c.text("OK", 200);
   } catch (err: any) {
-    console.error("❌ [DOKU Webhook Exception]:", err);
+    paymentLogger.error("❌ [DOKU Webhook Exception]:", err);
     sendWebhookDebugToWa({
       title: "Unhandled Exception saat Memproses Webhook",
       errorType: "SERVER_EXCEPTION",
@@ -2277,7 +2291,7 @@ paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
         ).toUpperCase();
 
         if (transStatus === "SUCCESS") {
-          console.log(`✅ [Check DOKU] Order ${tx.invoiceNumber} terverifikasi LUNAS di DOKU API! Menjalankan auto-reconciliation...`);
+          paymentLogger.info(`✅ [Check DOKU] Order ${tx.invoiceNumber} terverifikasi LUNAS di DOKU API! Menjalankan auto-reconciliation...`);
           const paymentChannel =
             dokuStatusRes.channel?.id ||
             dokuStatusRes.acquirer?.id ||
@@ -2366,5 +2380,6 @@ paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
     return c.json({ success: false, message: err.message }, 500);
   }
 });
+
 
 

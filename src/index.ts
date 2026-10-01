@@ -12,12 +12,18 @@ import { absenRouter } from "./routes/absen";
 import { adminRouter } from "./routes/admin";
 import { registerRouter } from "./routes/register";
 import { ktaRouter } from "./routes/kta";
-import pkg from "../package.json";
+import { logger, paymentLogger } from "./utils/logger";
 
 const app = new Hono();
 
 // Middleware Global
-app.use("*", logger());
+// Winston Logger Middleware
+app.use("*", async (c, next) => {
+  const start = Date.now();
+  await next();
+  const ms = Date.now() - start;
+  logger.info(`${c.req.method} ${c.req.url} - ${c.res.status} - ${ms}ms`);
+});
 app.use(
   "*",
   cors({
