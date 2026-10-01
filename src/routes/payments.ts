@@ -13,7 +13,6 @@ import {
 } from "../db/schema";
 import { autoPackCategoryGBT } from "../lib/gbt";
 import { saveBase64File } from "../lib/storage";
-import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyPanitiaAccess } from "../lib/auth-helper";
 import { sendWhatsAppMessage } from "../lib/wabot";
 import { dokuService } from "../lib/doku";
@@ -32,8 +31,6 @@ function parseSafeDate(dateVal?: string | Date | null): Date {
   }
   return new Date(Date.now() + 2 * 60 * 60 * 1000);
 }
-
-const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 
 // ==========================================
 // 1. GET /payments/pending
@@ -566,15 +563,6 @@ paymentsRouter.post("/reject", async (c) => {
 
     const rejectReason = alasan || "Bukti transfer tidak valid, buram, atau nominal transfer tidak sesuai.";
 
-    // Enqueue dual-write sync ke GAS (backup)
-    enqueueGasSync("reject-pembayaran", {
-      action: "reject-pembayaran",
-      orderId,
-      spreadsheetId: MASTER_SPREADSHEET_ID,
-      isMaster: true,
-      alasan: rejectReason,
-    }).catch((err) => console.warn("⚠️ [Reject Payment] GAS sync warning:", err));
-
     // Kirim notifikasi WA penolakan ke Koordinator / Peserta
     let waSent = false;
     let recipientPhone = "";
@@ -719,19 +707,6 @@ paymentsRouter.post("/upload-bukti", async (c) => {
           .where(eq(participants.id, part.id));
       }
     }
-
-    // Enqueue dual-write sync ke GAS
-    const firstFile = fileList[0];
-    enqueueGasSync("upload-bukti", {
-      action: "upload-bukti",
-      orderId,
-      spreadsheetId: MASTER_SPREADSHEET_ID,
-      isMaster: true,
-      files: fileList,
-      fileBase64: firstFile?.fileBase64,
-      mimeType: firstFile?.mimeType || "image/jpeg",
-      fileName: firstFile?.fileName || `Bukti_${orderId}.jpg`,
-    }).catch((err) => console.warn("⚠️ [Upload Bukti] GAS sync warning:", err));
 
     const evId = parts[0]?.eventId;
     let eventInfo = null;
@@ -922,6 +897,102 @@ export async function fulfillEventRegistrationPayment(
   if (affectedParticipants.length === 0) {
     console.warn(`⚠️ [Fulfill Event] Data tidak ditemukan untuk ID/Order: ${targetId}`);
     return { success: false, message: "Peserta tidak ditemukan" };
+  }
+
+  // ==========================================
+  // [GUARD NOMINAL] Validasi jumlah bayar vs sisa tagihan aktual
+  // ------------------------------------------
+  // Invoice DOKU lama tetap hidup sampai kedaluwarsa alami (2 jam). Bila sisa
+  // tagihan order berubah (mis. panitia melunaskan sebagian peserta secara
+  // manual), peserta masih bisa membayar lewat tautan WhatsApp lama yang
+  // nominalnya sudah usang. Tanpa guard ini, webhook akan melunaskan SELURUH
+  // kategori yang belum LUNAS berapa pun nominal yang benar-benar masuk.
+  //
+  // Catatan kompatibilitas: bila `options.amount` tidak dikirim (pelunasan
+  // manual panitia / FREE_BYPASS), perilaku lama dipertahankan persis.
+  // ==========================================
+  const paidAmount = options.amount != null ? Number(options.amount) : null;
+  let outstandingBeforeFulfill = 0;
+  let underpaidBlocked = false;
+
+  if (paidAmount != null && Number.isFinite(paidAmount)) {
+    const allCatsForGuard = await db.query.eventCategories.findMany();
+    const catMapForGuard = new Map(allCatsForGuard.map((c) => [c.id, c]));
+
+    for (const part of affectedParticipants) {
+      const pCats = await db.query.participantCategories.findMany({
+        where: eq(participantCategories.participantId, part.id),
+      });
+      for (const pc of pCats) {
+        if (pc.isFreePass || pc.paymentStatus === "LUNAS") continue;
+        const cat = catMapForGuard.get(pc.categoryId);
+        const slug = cat?.slug?.toLowerCase() || "";
+        const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
+        const nominalPrice = isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000;
+        outstandingBeforeFulfill += cat?.price ?? nominalPrice;
+      }
+    }
+
+    if (outstandingBeforeFulfill > 0 && paidAmount < outstandingBeforeFulfill) {
+      underpaidBlocked = true;
+      console.warn(
+        `🚨 [Fulfill Event] KURANG BAYAR pada order ${targetId}: dibayar Rp ${paidAmount.toLocaleString(
+          "id-ID"
+        )} < sisa tagihan Rp ${outstandingBeforeFulfill.toLocaleString(
+          "id-ID"
+        )}. Pelunasan otomatis DIBATALKAN, menunggu verifikasi panitia.`
+      );
+    }
+  }
+
+  if (underpaidBlocked) {
+    try {
+      const firstPartWarn = affectedParticipants[0];
+      const eventWarn = firstPartWarn?.eventId
+        ? await db.query.events.findFirst({ where: eq(events.id, firstPartWarn.eventId) })
+        : null;
+      const slugWarn = (eventWarn?.slug || "").toLowerCase();
+      const wagWarn =
+        slugWarn.includes("selekcab") || slugWarn.includes("scoring-day")
+          ? "120363429580179622@g.us"
+          : slugWarn.includes("ihc") || slugWarn.includes("horsebow")
+          ? "120363413734879078@g.us"
+          : process.env.WAG_EVENT_NOTIFICATION || "120363429580179622@g.us";
+
+      const warnMsg = `⚠️ *PEMBAYARAN KURANG — PERLU TINDAKAN PANITIA* ⚠️
+
+Terdeteksi pembayaran masuk yang nominalnya *TIDAK SESUAI* sisa tagihan.
+
+Order ID: ${firstPartWarn?.orderId || targetId}
+Penanggung Jawab: ${firstPartWarn?.koordinatorName || firstPartWarn?.name || "-"}
+> WhatsApp: ${firstPartWarn?.koordinatorWhatsapp || firstPartWarn?.whatsapp || "-"}
+
+💸 Nominal Dibayar: *Rp ${paidAmount!.toLocaleString("id-ID")}*
+🧾 Sisa Tagihan Seharusnya: *Rp ${outstandingBeforeFulfill.toLocaleString("id-ID")}*
+📉 Kekurangan: *Rp ${(outstandingBeforeFulfill - paidAmount!).toLocaleString("id-ID")}*
+
+Kemungkinan penyebab: peserta membayar melalui tautan invoice DOKU lama yang nominalnya sudah usang.
+
+🛑 Status kategori *TIDAK* dilunaskan otomatis dan bantalan (G-BT) *TIDAK* diterbitkan.
+Mohon verifikasi manual di Dashboard Panitia:
+🔗 https://admin.sangsakala.com
+
+_Sistem Notifikasi Otomatis Sangsakala_`;
+
+      sendWhatsAppMessage(wagWarn, warnMsg).catch((err) =>
+        console.warn(`⚠️ [Fulfill Event] Gagal kirim WA peringatan kurang bayar:`, err)
+      );
+    } catch (warnErr) {
+      console.warn("⚠️ [Fulfill Event] Error menyiapkan notifikasi kurang bayar:", warnErr);
+    }
+
+    return {
+      success: false,
+      underpaid: true,
+      paidAmount,
+      outstanding: outstandingBeforeFulfill,
+      message: "Nominal pembayaran kurang dari sisa tagihan. Pelunasan otomatis dibatalkan.",
+    };
   }
 
   // Cari max sequence
@@ -1260,6 +1331,53 @@ _Sistem Notifikasi Otomatis Sangsakala_`;
     }
   } catch (wagErr) {
     console.warn("⚠️ [Fulfill Event] Error preparing panitia notification:", wagErr);
+  }
+
+  // 3. Peringatan Kelebihan Bayar (overpaid) ke WAG Panitia
+  // Pelunasan tetap dijalankan agar peserta tidak dirugikan, namun selisihnya
+  // wajib diketahui panitia untuk proses refund / rekonsiliasi manual.
+  if (
+    paidAmount != null &&
+    Number.isFinite(paidAmount) &&
+    outstandingBeforeFulfill > 0 &&
+    paidAmount > outstandingBeforeFulfill
+  ) {
+    try {
+      const selisih = paidAmount - outstandingBeforeFulfill;
+      const slugOver = (eventInfo?.slug || "").toLowerCase();
+      const wagOver =
+        slugOver.includes("selekcab") || slugOver.includes("scoring-day")
+          ? "120363429580179622@g.us"
+          : slugOver.includes("ihc") || slugOver.includes("horsebow")
+          ? "120363413734879078@g.us"
+          : process.env.WAG_EVENT_NOTIFICATION || "120363429580179622@g.us";
+
+      const overMsg = `⚠️ *KELEBIHAN BAYAR TERDETEKSI* ⚠️
+
+Pembayaran untuk event *${eventName}* telah *DILUNASKAN*, namun nominalnya melebihi sisa tagihan.
+
+Order ID: ${firstPart?.orderId || targetId}
+Penanggung Jawab: ${firstPart?.koordinatorName || firstPart?.name || "-"}
+> WhatsApp: ${firstPart?.koordinatorWhatsapp || firstPart?.whatsapp || "-"}
+
+💸 Nominal Dibayar: *Rp ${paidAmount.toLocaleString("id-ID")}*
+🧾 Sisa Tagihan Seharusnya: *Rp ${outstandingBeforeFulfill.toLocaleString("id-ID")}*
+📈 Kelebihan: *Rp ${selisih.toLocaleString("id-ID")}*
+
+Kemungkinan penyebab: peserta membayar melalui tautan invoice DOKU lama bernominal lebih besar.
+
+✅ Status peserta sudah LUNAS dan bantalan (G-BT) tetap diterbitkan.
+🔁 Mohon tindak lanjuti proses pengembalian dana / rekonsiliasi:
+🔗 https://admin.sangsakala.com
+
+_Sistem Notifikasi Otomatis Sangsakala_`;
+
+      sendWhatsAppMessage(wagOver, overMsg).catch((err) =>
+        console.warn(`⚠️ [Fulfill Event] Gagal kirim WA kelebihan bayar:`, err)
+      );
+    } catch (overErr) {
+      console.warn("⚠️ [Fulfill Event] Error menyiapkan notifikasi kelebihan bayar:", overErr);
+    }
   }
 
   return { success: true, count: affectedParticipants.length };
@@ -1616,33 +1734,34 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
     let hasAnyRenewal = false;
 
     for (const item of itemsToProcess) {
-      const isItemNew = item.bundleType === "NEW";
-      const itemKta = item.noKta && item.noKta !== "-" && item.noKta !== "--" && item.noKta !== "0" && item.noKta !== "member-auto"
-        ? String(item.noKta).trim()
+      const rawKta = (item.noKta || item.ktaNumber) && (item.noKta || item.ktaNumber) !== "-" && (item.noKta || item.ktaNumber) !== "--" && (item.noKta || item.ktaNumber) !== "0" && (item.noKta || item.ktaNumber) !== "member-auto"
+        ? String(item.noKta || item.ktaNumber).trim()
         : null;
+
+      const isRenewal = item.bundleType === "RENEWAL" || Boolean(rawKta) || item.fee === 80000 || item.bundleFee === 80000 || item.actionLabel?.includes("Perpanjangan") || item.ktaActionLabel?.includes("Perpanjangan");
 
       let memberIdForThisItem: string | null = null;
       let itemFee = 0;
 
-      if (!isItemNew && itemKta) {
+      if (isRenewal) {
+        itemFee = item.fee ? Number(item.fee) : (item.bundleFee ? Number(item.bundleFee) : (item.ktaFee ? Number(item.ktaFee) : parseInt(process.env.KTA_PRICE_RENEWAL || "80000")));
+        hasAnyRenewal = true;
+      } else {
+        itemFee = item.fee ? Number(item.fee) : (item.bundleFee ? Number(item.bundleFee) : (item.ktaFee ? Number(item.ktaFee) : parseInt(process.env.KTA_PRICE_ACTIVATION || "125000")));
+        hasAnyNew = true;
+      }
+
+      if (rawKta) {
         const existingMember = await db.query.ktaMembers.findFirst({
           where: or(
-            eq(ktaMembers.id, itemKta),
-            eq(ktaMembers.ktaNumber, itemKta)
+            eq(ktaMembers.id, rawKta),
+            eq(ktaMembers.ktaNumber, rawKta)
           ),
         });
 
         if (existingMember) {
           memberIdForThisItem = existingMember.id;
-          itemFee = parseInt(process.env.KTA_PRICE_RENEWAL || "80000");
-          hasAnyRenewal = true;
-        } else {
-          itemFee = parseInt(process.env.KTA_PRICE_ACTIVATION || "125000");
-          hasAnyNew = true;
         }
-      } else {
-        itemFee = parseInt(process.env.KTA_PRICE_ACTIVATION || "125000");
-        hasAnyNew = true;
       }
 
       if (!memberIdForThisItem) {
@@ -1671,6 +1790,7 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
             .insert(ktaMembers)
             .values({
               name: cleanName,
+              ktaNumber: isRenewal && rawKta ? rawKta : null,
               email: item.email || firstPart.email || firstPart.koordinatorEmail || "",
               whatsapp: cleanPhone,
               kontingen: item.klub || item.kontingen || firstPart.kontingen || firstPart.koordinatorKlub || "",
@@ -1693,7 +1813,39 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       }
     }
 
-    const baseEventPrice = eventAmount ? Number(eventAmount) : Number(firstPart.totalPrice) || 185000;
+    // Hitung sisa event tagihan belum lunas dari database peserta & kategori
+    let calculatedUnpaidEventPrice = 0;
+    const allOrderCats = await db
+      .select({
+        paymentStatus: participantCategories.paymentStatus,
+        isFreePass: participantCategories.isFreePass,
+        price: eventCategories.price,
+      })
+      .from(participantCategories)
+      .innerJoin(participants, eq(participantCategories.participantId, participants.id))
+      .innerJoin(eventCategories, eq(participantCategories.categoryId, eventCategories.id))
+      .where(eq(participants.orderId, orderId));
+
+    for (const pc of allOrderCats) {
+      if (!pc.isFreePass && pc.paymentStatus !== "LUNAS") {
+        calculatedUnpaidEventPrice += (pc.price ?? 30000);
+      }
+    }
+
+    let baseEventPrice = 0;
+    if (eventAmount !== undefined && eventAmount !== null && Number(eventAmount) >= 0) {
+      baseEventPrice = Number(eventAmount);
+    } else if (body.amount && Number(body.amount) > 0) {
+      // Jika amount (total tagihan) dikirim dari frontend, kurangi bundle fee agar tidak terhitung ganda
+      if (Number(body.amount) >= totalBundleFee) {
+        baseEventPrice = Number(body.amount) - totalBundleFee;
+      } else {
+        baseEventPrice = calculatedUnpaidEventPrice;
+      }
+    } else {
+      baseEventPrice = calculatedUnpaidEventPrice;
+    }
+
     const totalBundleAmount = baseEventPrice + totalBundleFee;
     const txType = (hasAnyNew && hasAnyRenewal) ? "BUNDLE" : hasAnyRenewal ? "BUNDLE_RENEWAL" : "BUNDLE_NEW";
 
@@ -2113,12 +2265,14 @@ paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
       }
     }
 
+    const currentStatus = tx.status;
     return c.json({
       success: true,
+      status: currentStatus,
       data: {
         invoiceNumber: tx.invoiceNumber,
         orderId: tx.orderId,
-        status: tx.status,
+        status: currentStatus,
         amount: tx.amount,
         paymentChannel: tx.paymentChannel,
         paymentUrl: tx.dokuPaymentUrl,
