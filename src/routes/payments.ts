@@ -1748,6 +1748,39 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
 // ==========================================
 // 11. GET & POST /payments/doku-notify (Webhook Notification dari DOKU)
 // ==========================================
+const DEBUG_ADMIN_PHONE = "0895396161325";
+
+async function sendWebhookDebugToWa(data: {
+  title: string;
+  errorType: string;
+  details: Record<string, any>;
+  rawBody?: string;
+}) {
+  let msg = `🚨 *[DEBUG ERROR — DOKU WEBHOOK]* 🚨\n\n`;
+  msg += `Terdeteksi kendala saat sistem memproses webhook notifikasi DOKU:\n\n`;
+  msg += `> *Kategori*: ${data.errorType}\n`;
+  msg += `> *Keterangan*: ${data.title}\n`;
+  msg += `> *Waktu*: ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB\n\n`;
+  msg += `*DETAIL DIAGNOSTIK:*\n`;
+
+  for (const [key, value] of Object.entries(data.details)) {
+    if (value !== undefined && value !== null && value !== "") {
+      msg += `> *${key}*: ${value}\n`;
+    }
+  }
+
+  if (data.rawBody) {
+    const preview = data.rawBody.length > 350 ? data.rawBody.slice(0, 350) + "..." : data.rawBody;
+    msg += `\n*Raw Payload (Snippet):*\n\`\`\`${preview}\`\`\`\n`;
+  }
+
+  msg += `\n_Sistem Notifikasi Debug Sangsakala API_`;
+
+  sendWhatsAppMessage(DEBUG_ADMIN_PHONE, msg).catch((err) =>
+    console.error("⚠️ [Debug Alert WA] Gagal kirim ke WhatsApp:", err)
+  );
+}
+
 paymentsRouter.get("/doku-notify", async (c) => {
   return c.json({
     status: "OK",
@@ -1759,12 +1792,13 @@ paymentsRouter.get("/doku-notify", async (c) => {
 paymentsRouter.post("/doku-notify", async (c) => {
   console.log("==================================================");
   console.log(`📥 [DOKU Webhook] INCOMING POST ${c.req.path} at ${new Date().toISOString()}`);
+  let rawBody = "";
   try {
     const allHeaders = c.req.header();
     console.log("📥 [DOKU Webhook Headers]:", JSON.stringify(allHeaders, null, 2));
 
     // 1. Ambil RAW text body (Kritis: jangan panggil c.req.json() dulu agar bytes utuh untuk digest)
-    const rawBody = await c.req.text();
+    rawBody = await c.req.text();
     console.log("📥 [DOKU Webhook Raw Body]:", rawBody);
 
     const signature = c.req.header("signature") || c.req.header("Signature") || "";
@@ -1773,16 +1807,62 @@ paymentsRouter.post("/doku-notify", async (c) => {
     const timestamp = c.req.header("request-timestamp") || c.req.header("Request-Timestamp") || "";
 
     // 2. Verifikasi signature HMAC-SHA256
-    const isValid = dokuService.verifyWebhookSignature(signature, clientId, requestId, timestamp, rawBody, c.req.path);
-    if (!isValid) {
-      console.error("🚨 [DOKU Webhook] Signature TIDAK VALID!", { clientId, requestId, timestamp, receivedSig: signature });
+    const verifyRes = dokuService.verifyWebhookSignatureDetail(
+      signature,
+      clientId,
+      requestId,
+      timestamp,
+      rawBody,
+      c.req.path
+    );
+
+    if (!verifyRes.isValid) {
+      console.error("🚨 [DOKU Webhook] Signature TIDAK VALID!", {
+        reason: verifyRes.reason,
+        debug: verifyRes.debug,
+      });
+
+      sendWebhookDebugToWa({
+        title: "Signature DOKU Tidak Cocok / Tidak Valid",
+        errorType: "SIGNATURE_MISMATCH",
+        details: {
+          "Alasan": verifyRes.reason || "Hash Mismatch",
+          "Client-Id": clientId || "(Kosong)",
+          "Request-Id": requestId || "(Kosong)",
+          "Request-Timestamp": timestamp || "(Kosong)",
+          "Signature Diterima": signature || "(Kosong)",
+          "Signature Diharapkan": verifyRes.debug?.expectedSignature || "(N/A)",
+          "Digest SHA256": verifyRes.debug?.digest || "(N/A)",
+          "Target Path": verifyRes.debug?.targetPath || c.req.path,
+          "Body Length": `${rawBody.length} bytes`,
+        },
+        rawBody,
+      });
+
       return c.text("Invalid Signature", 401);
     }
 
     console.log("✅ [DOKU Webhook] Signature VALID! Memproses payload...");
 
     // 3. Parse JSON payload
-    const payload = JSON.parse(rawBody);
+    let payload: any;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch (parseErr: any) {
+      console.error("🚨 [DOKU Webhook] JSON Parse Error:", parseErr);
+      sendWebhookDebugToWa({
+        title: "Payload Body Bukan Format JSON Valid",
+        errorType: "INVALID_JSON_BODY",
+        details: {
+          "Error": parseErr.message,
+          "Request-Id": requestId,
+          "Body Length": `${rawBody.length} bytes`,
+        },
+        rawBody,
+      });
+      return c.text("Bad Request: Invalid JSON", 400);
+    }
+
     const invoiceNumber = payload.order?.invoice_number;
     const paymentStatus = (payload.payment?.status || payload.transaction?.status || "").toUpperCase();
     const paymentChannel = payload.channel?.id || payload.acquirer?.id || "DOKU_VA_OR_QRIS";
@@ -1790,6 +1870,15 @@ paymentsRouter.post("/doku-notify", async (c) => {
     console.log(`🔔 [DOKU Webhook] Notifikasi untuk ${invoiceNumber}: status=${paymentStatus}, channel=${paymentChannel}`);
 
     if (!invoiceNumber) {
+      sendWebhookDebugToWa({
+        title: "Order Invoice Number Tidak Ditemukan di Payload",
+        errorType: "MISSING_INVOICE_NUMBER",
+        details: {
+          "Request-Id": requestId,
+          "Payload Keys": Object.keys(payload).join(", "),
+        },
+        rawBody,
+      });
       return c.text("Missing invoice_number", 400);
     }
 
@@ -1800,6 +1889,16 @@ paymentsRouter.post("/doku-notify", async (c) => {
 
     if (!tx) {
       console.warn(`⚠️ [DOKU Webhook] Transaksi ${invoiceNumber} tidak ditemukan di database.`);
+      sendWebhookDebugToWa({
+        title: `Invoice ${invoiceNumber} Tidak Ditemukan di Database`,
+        errorType: "TRANSACTION_NOT_FOUND",
+        details: {
+          "Invoice Number": invoiceNumber,
+          "Status DOKU": paymentStatus,
+          "Channel": paymentChannel,
+        },
+        rawBody,
+      });
       return c.text("OK", 200); // Return 200 agar DOKU tidak retry terus
     }
 
@@ -1869,6 +1968,15 @@ paymentsRouter.post("/doku-notify", async (c) => {
     return c.text("OK", 200);
   } catch (err: any) {
     console.error("❌ [DOKU Webhook Exception]:", err);
+    sendWebhookDebugToWa({
+      title: "Unhandled Exception saat Memproses Webhook",
+      errorType: "SERVER_EXCEPTION",
+      details: {
+        "Pesan": err.message || "Unknown Error",
+        "Stack Snippet": err.stack?.slice(0, 250) || "-",
+      },
+      rawBody,
+    });
     return c.text("Internal Error", 500);
   }
 });
