@@ -17,7 +17,7 @@ import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyPanitiaAccess } from "../lib/auth-helper";
 import { sendWhatsAppMessage } from "../lib/wabot";
 import { dokuService } from "../lib/doku";
-import { eq, and, ne, sql, desc, or } from "drizzle-orm";
+import { eq, and, ne, sql, desc, or, inArray } from "drizzle-orm";
 
 export const paymentsRouter = new Hono();
 
