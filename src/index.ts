@@ -37,15 +37,29 @@ app.get("/uploads/*", async (c) => {
   return new Response(file);
 });
 
-// Health Check
-app.get("/", (c) => {
+// Health Check & Diagnostic
+const getHealthInfo = async (c: any) => {
+  let dbStatus = "connected";
+  try {
+    await db.query.events.findFirst({
+      columns: { id: true },
+    });
+  } catch (err: any) {
+    dbStatus = `disconnected: ${err?.message || "error"}`;
+  }
+
   return c.json({
-    status: "ok",
+    status: dbStatus === "connected" ? "ok" : "degraded",
     service: "sangsakala-api",
     version: "1.0.0",
-    time: new Date().toISOString(),
+    database: dbStatus,
+    uptimeSeconds: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
   });
-});
+};
+
+app.get("/", getHealthInfo);
+app.get("/health", getHealthInfo);
 
 // Public Maintenance Status Check
 app.get("/public/maintenance", async (c) => {
