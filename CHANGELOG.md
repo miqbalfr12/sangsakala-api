@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - 2026-10-01
+## [2.79.50] - 2026-10-01
 ### Added
 - Initial production release of Sangsakala Gen-2 Architecture.
 - Complete migration to PostgreSQL 16 Single Source of Truth (SSOT), eliminating legacy Google Sheets and GAS.
