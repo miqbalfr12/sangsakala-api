@@ -1173,7 +1173,7 @@ _Sistem Notifikasi Otomatis Sangsakala_`;
 // ==========================================
 export async function fulfillKtaPayment(
   ktaMemberId: string,
-  options: { paymentChannel?: string; transactionType?: string; amount?: number } = {}
+  options: { paymentChannel?: string; transactionType?: string; amount?: number; orderId?: string } = {}
 ) {
   const member = await db.query.ktaMembers.findFirst({
     where: eq(ktaMembers.id, ktaMemberId),
@@ -1218,6 +1218,18 @@ export async function fulfillKtaPayment(
     }
   }
 
+  // Cari Order ID jika belum tersedia di options
+  let displayOrderId = options.orderId;
+  if (!displayOrderId) {
+    const latestTx = await db.query.paymentTransactions.findFirst({
+      where: eq(paymentTransactions.ktaMemberId, ktaMemberId),
+      orderBy: (tx, { desc }) => [desc(tx.createdAt)],
+    });
+    if (latestTx?.orderId) {
+      displayOrderId = latestTx.orderId;
+    }
+  }
+
   // 1. Notifikasi WhatsApp ke pendaftar KTA
   if (member.whatsapp) {
     const waMsg = `🪪 *PEMBAYARAN KTA DITERIMA — FESPATI GARUT*
@@ -1227,7 +1239,7 @@ Yth. *${member.name}*,
 Alhamdulillah, pembayaran untuk *${tipeKta}* sebesar *${nominalStr}* sukses diverifikasi via ${options.paymentChannel || "DOKU Payment Gateway"}.
 
 📋 *RINCIAN PENGAJUAN KTA:*
-👤 *Nama Anggota*: ${member.name}
+${displayOrderId ? `📋 *Nomor Order*: ${displayOrderId}\n` : ""}👤 *Nama Anggota*: ${member.name}
 🪪 *Nomor KTA*: ${member.ktaNumber || "(Pengajuan Baru)"}
 🏹 *Klub/Pangkalan*: ${clubDisplay || "-"}
 📱 *WhatsApp*: ${member.whatsapp || "-"}
@@ -1254,7 +1266,7 @@ _Pengurus FESPATI Kabupaten Garut_`;
   const groupMsg = `🔔 *NOTIFIKASI PEMBAYARAN KTA — PENGURUS FESPATI GARUT*
 
 Alhamdulillah, telah diterima pembayaran biaya KTA:
-👤 *Nama Anggota*: ${member.name}
+${displayOrderId ? `📋 *Order ID*: ${displayOrderId}\n` : ""}👤 *Nama Anggota*: ${member.name}
 🪪 *Nomor KTA*: ${member.ktaNumber || "(Pengajuan Baru)"}
 🏹 *Klub/Pangkalan*: ${clubDisplay || "-"}
 📱 *No. WhatsApp*: ${member.whatsapp || "-"}
@@ -1717,6 +1729,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
           paymentChannel,
           transactionType: tx.transactionType,
           amount: tx.amount,
+          orderId: tx.orderId || undefined,
         });
       } else if (
         tx.transactionType === "BUNDLE" ||
@@ -1734,6 +1747,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
             paymentChannel,
             transactionType: isRenewal ? "KTA_RENEWAL" : "KTA_ACTIVATION",
             amount: isRenewal ? 80000 : 125000,
+            orderId: tx.orderId || undefined,
           });
         }
       }
@@ -1812,6 +1826,7 @@ paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
               paymentChannel,
               transactionType: tx.transactionType,
               amount: tx.amount,
+              orderId: tx.orderId || undefined,
             });
           } else if (
             tx.transactionType === "BUNDLE" ||
@@ -1828,6 +1843,7 @@ paymentsRouter.get("/check-doku/:invoiceNumber", async (c) => {
                 paymentChannel,
                 transactionType: isRenewal ? "KTA_RENEWAL" : "KTA_ACTIVATION",
                 amount: isRenewal ? 80000 : 125000,
+                orderId: tx.orderId || undefined,
               });
             }
           }
