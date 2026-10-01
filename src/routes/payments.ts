@@ -1801,11 +1801,9 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       }
 
       if (rawKta) {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawKta);
         const existingMember = await db.query.ktaMembers.findFirst({
-          where: or(
-            eq(ktaMembers.id, rawKta),
-            eq(ktaMembers.ktaNumber, rawKta)
-          ),
+          where: isUuid ? or(eq(ktaMembers.id, rawKta), eq(ktaMembers.ktaNumber, rawKta)) : eq(ktaMembers.ktaNumber, rawKta),
         });
 
         if (existingMember) {
