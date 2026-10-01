@@ -1691,6 +1691,32 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
     const totalBundleAmount = baseEventPrice + totalBundleFee;
     const txType = (hasAnyNew && hasAnyRenewal) ? "BUNDLE" : hasAnyRenewal ? "BUNDLE_RENEWAL" : "BUNDLE_NEW";
 
+    // Cek apakah ada invoice bundling yang masih aktif dan valid (belum expired < 2 jam)
+    const existingTx = await db.query.paymentTransactions.findFirst({
+      where: and(
+        eq(paymentTransactions.orderId, orderId),
+        eq(paymentTransactions.status, "WAITING_PAYMENT")
+      ),
+      orderBy: [desc(paymentTransactions.createdAt)],
+    });
+
+    if (
+      existingTx &&
+      existingTx.dokuPaymentUrl &&
+      existingTx.dokuExpiredDate &&
+      new Date(existingTx.dokuExpiredDate) > new Date() &&
+      Number(existingTx.amount) === totalBundleAmount
+    ) {
+      return c.json({
+        success: true,
+        message: "Sesi checkout bundling aktif ditemukan.",
+        paymentUrl: existingTx.dokuPaymentUrl,
+        tokenId: existingTx.dokuTokenId,
+        invoiceNumber: existingTx.invoiceNumber,
+        amount: totalBundleAmount,
+      });
+    }
+
     const invoiceNumber = `INV-BDL-${orderId}-${Date.now().toString().slice(-6)}`;
 
     const successToken = createHmac("sha256", process.env.DOKU_SECRET_KEY || "sangsakala_doku_secret_2026")

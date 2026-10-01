@@ -978,6 +978,8 @@ registerRouter.post("/dashboard-data", async (c) => {
       ktaRequirement: eventInfo?.ktaRequirement || "NOT_REQUIRED",
       evaluationTagLabel: eventInfo?.evaluationTagLabel || null,
       dokuPaymentUrl: latestTx?.status === "WAITING_PAYMENT" ? latestTx.dokuPaymentUrl : null,
+      dokuExpiredDate: latestTx?.dokuExpiredDate || null,
+      isDokuExpired: Boolean(latestTx?.dokuExpiredDate && new Date(latestTx.dokuExpiredDate) <= new Date()),
       invoiceNumber: latestTx?.invoiceNumber || null,
       certificateConfig: (eventInfo?.config as any)?.certificate || null,
       ktaBundles: ktaBundlesList,
