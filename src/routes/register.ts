@@ -449,6 +449,39 @@ registerRouter.post("/dashboard-data", async (c) => {
     });
     const isFreeBypass = rawFreeBypass && !hasUnpaidNonFree;
 
+    const targetOrderId = allOrderParts[0]?.orderId || id;
+    const latestTx = await db.query.paymentTransactions.findFirst({
+      where: eq(paymentTransactions.orderId, targetOrderId),
+      orderBy: [desc(paymentTransactions.createdAt)],
+    });
+
+    const bundleKtaIds: string[] = Array.isArray((latestTx?.webhookPayload as any)?.bundleKtaMemberIds)
+      ? (latestTx?.webhookPayload as any).bundleKtaMemberIds
+      : (latestTx?.ktaMemberId ? [latestTx.ktaMemberId] : []);
+
+    const orderPartNames = allOrderParts.map((p) => (p.name || "").trim().toLowerCase());
+    let relatedKtaMembers: any[] = [];
+    if (bundleKtaIds.length > 0) {
+      relatedKtaMembers = await db.query.ktaMembers.findMany({
+        where: inArray(ktaMembers.id, bundleKtaIds),
+      });
+    }
+    if (orderPartNames.length > 0) {
+      const byNames = await db.query.ktaMembers.findMany();
+      for (const km of byNames) {
+        if (orderPartNames.includes((km.name || "").trim().toLowerCase())) {
+          if (!relatedKtaMembers.some((r) => r.id === km.id)) {
+            relatedKtaMembers.push(km);
+          }
+        }
+      }
+    }
+
+    const ktaMemberByName = new Map<string, typeof relatedKtaMembers[0]>();
+    for (const km of relatedKtaMembers) {
+      ktaMemberByName.set((km.name || "").trim().toLowerCase(), km);
+    }
+
     let totalTagihan = 0;
     let totalLunas = 0;
     let totalBelumBayar = 0;
@@ -461,6 +494,8 @@ registerRouter.post("/dashboard-data", async (c) => {
       let partPrice = 0;
       let partPaid = 0;
       let partUnpaid = 0;
+      const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
+
       if (!isFreeBypass) {
         for (const pc of pCats) {
           const cat = catMap.get(pc.categoryId);
@@ -481,6 +516,24 @@ registerRouter.post("/dashboard-data", async (c) => {
           partPrice = p.totalPrice;
           partUnpaid = p.totalPrice;
         }
+
+        // Tambahkan biaya KTA bundling per peserta jika ada
+        const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+        const hasKtaInput = Boolean(km || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
+        const isRenewal = Boolean(km?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
+        const ktaFee = hasKtaInput ? (isRenewal ? 80000 : 125000) : 0;
+
+        if (ktaFee > 0) {
+          partPrice += ktaFee;
+          const isKtaPaid = pAllCatsLunas || km?.status === "DALAM_PENGAJUAN" || km?.status === "ACTIVE";
+          if (isKtaPaid) {
+            partPaid += ktaFee;
+            totalLunas += ktaFee;
+          } else {
+            partUnpaid += ktaFee;
+            totalBelumBayar += ktaFee;
+          }
+        }
       }
       partPriceMap.set(p.id, partPrice);
       partPaidMap.set(p.id, partPaid);
@@ -488,7 +541,24 @@ registerRouter.post("/dashboard-data", async (c) => {
       totalTagihan += partPrice;
     }
 
-    if (totalTagihan === 0 && allOrderParts[0]?.totalPrice && !isFreeBypass) {
+    // Jika peserta tunggal dan ada transaksi resmi DOKU, sinkronkan total tagihan ke invoice DOKU
+    if (allOrderParts.length === 1 && latestTx?.amount && !isFreeBypass) {
+      const invAmt = Number(latestTx.amount);
+      if (invAmt > 0) {
+        const singleP = allOrderParts[0];
+        if (singleP) {
+          partPriceMap.set(singleP.id, invAmt);
+          totalTagihan = invAmt;
+          if (totalBelumBayar > 0 || totalLunas === 0) {
+            partUnpaidMap.set(singleP.id, invAmt);
+            totalBelumBayar = invAmt;
+          } else {
+            partPaidMap.set(singleP.id, invAmt);
+            totalLunas = invAmt;
+          }
+        }
+      }
+    } else if (totalTagihan === 0 && allOrderParts[0]?.totalPrice && !isFreeBypass) {
       totalTagihan = allOrderParts[0].totalPrice;
       if (totalBelumBayar === 0 && totalLunas === 0) {
         totalBelumBayar = totalTagihan;
@@ -598,39 +668,6 @@ registerRouter.post("/dashboard-data", async (c) => {
       allOrderParts[0]?.kontingen ||
       allOrderParts[0]?.name ||
       "Anonim";
-
-    const targetOrderId = allOrderParts[0]?.orderId || id;
-    const latestTx = await db.query.paymentTransactions.findFirst({
-      where: eq(paymentTransactions.orderId, targetOrderId),
-      orderBy: [desc(paymentTransactions.createdAt)],
-    });
-
-    const bundleKtaIds: string[] = Array.isArray((latestTx?.webhookPayload as any)?.bundleKtaMemberIds)
-      ? (latestTx?.webhookPayload as any).bundleKtaMemberIds
-      : (latestTx?.ktaMemberId ? [latestTx.ktaMemberId] : []);
-
-    const orderPartNames = allOrderParts.map((p) => (p.name || "").trim().toLowerCase());
-    let relatedKtaMembers: any[] = [];
-    if (bundleKtaIds.length > 0) {
-      relatedKtaMembers = await db.query.ktaMembers.findMany({
-        where: inArray(ktaMembers.id, bundleKtaIds),
-      });
-    }
-    if (orderPartNames.length > 0) {
-      const byNames = await db.query.ktaMembers.findMany();
-      for (const km of byNames) {
-        if (orderPartNames.includes((km.name || "").trim().toLowerCase())) {
-          if (!relatedKtaMembers.some((r) => r.id === km.id)) {
-            relatedKtaMembers.push(km);
-          }
-        }
-      }
-    }
-
-    const ktaMemberByName = new Map<string, typeof relatedKtaMembers[0]>();
-    for (const km of relatedKtaMembers) {
-      ktaMemberByName.set((km.name || "").trim().toLowerCase(), km);
-    }
 
     const participantsList = allOrderParts.map((p) => {
       const pCats = pCatByPart.get(p.id) || [];
