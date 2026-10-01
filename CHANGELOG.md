@@ -5,20 +5,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.80.2] - 2026-10-01
-### Changed
-- fix(api): restore missing pkg import in index.ts for /health endpoint
+### Fixed
+- fix(api): restore missing `pkg` import in `src/index.ts` for `/health` endpoint preventing 500 ReferenceError.
+- fix(payments): commit and stage UUID validation logic on checkout endpoint preventing invalid input syntax errors in PostgreSQL.
 
 ## [2.80.1] - 2026-10-01
-### Changed
-- fix(payments): prevent postgres invalid input syntax for type uuid
+### Fixed
+- fix(payments): prevent postgres invalid input syntax for type uuid on non-UUID order queries during KTA checkout.
 
 ## [2.80.0] - 2026-10-01
-### Changed
-- feat(log): implementasi winston logging system
+### Added
+- feat(log): implement Winston logging subsystem with JSON formatted daily log rotation, error tracking, and custom stream output.
 
 ## [2.79.51] - 2026-10-01
-### Changed
-- fix(payments): calculate bundled kta price into outstanding before fulfill
+### Fixed
+- fix(payments): calculate bundled KTA price into outstanding balance before fulfilling payment order.
 
 ## [2.79.50] - 2026-10-01
 ### Added
@@ -26,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Complete migration to PostgreSQL 16 Single Source of Truth (SSOT), eliminating legacy Google Sheets and GAS.
 - High-concurrency REST API engine powered by Bun + Hono.
 - Background asynchronous queue processing with BullMQ + Redis.
-- Full multi-event isolation and dynamic slug resolution.
+- Full multi-event isolation and dynamic slug resolution (`targetEvent` isolation for IHC 2026, Selekcab Garut, etc.).
+- Strict canonical FESPATI tie-breaker ranking calculation engine (`+` Inner Bullseye priority, 6s, 5s, Shootoff).
+- DOKU payment gateway integration with auto-reconciliation, webhook verification, and WhatsApp payment alerts.
+- Digital KTA (Kartu Tanda Anggota) management, renewal verification, and bundled pricing.
+- G-BT (Gelanggang & Bantalan) visual tournament field management and dynamic target allocation.
 - Live `/health` diagnostic endpoint reporting dynamic version, uptime, and database connectivity.
-- Strict canonical FESPATI tie-breaker ranking calculation with `+` (inner bullseye) priority.
+- E-Sertifikat generation, verification API, and QR code signed authenticity.
+- Attendance check-in module with barcode/QR scanning and audio feedback.
+- Administrative IT dashboard routes for participant management, stage control, and scoring audits.
+
+### Fixed & Refactored
+- Complete eradication of Google Apps Script (GAS) and Google Sheets dependencies.
+- Implemented SingleFlight query deduplication preventing database thundering herd.
+- Fixed birthdate parsing to ISO format and safe ageAtEvent calculations.
+- Fixed KTA renewal detection and eliminated duplicate bundle fee calculation.
+- Isolated sandbox/demo-template data from live production events.
