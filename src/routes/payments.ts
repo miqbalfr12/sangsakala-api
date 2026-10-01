@@ -1423,7 +1423,13 @@ paymentsRouter.post("/checkout", async (c) => {
       orderBy: [desc(paymentTransactions.createdAt)],
     });
 
-    if (existingTx && existingTx.dokuPaymentUrl && existingTx.dokuExpiredDate && new Date(existingTx.dokuExpiredDate) > new Date()) {
+    if (
+      existingTx &&
+      existingTx.dokuPaymentUrl &&
+      existingTx.dokuExpiredDate &&
+      new Date(existingTx.dokuExpiredDate) > new Date() &&
+      Number(existingTx.amount) === payableAmount
+    ) {
       return c.json({
         success: true,
         message: "Sesi checkout aktif ditemukan.",

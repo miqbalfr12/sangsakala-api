@@ -541,8 +541,8 @@ registerRouter.post("/dashboard-data", async (c) => {
       totalTagihan += partPrice;
     }
 
-    // Jika peserta tunggal dan ada transaksi resmi DOKU, sinkronkan total tagihan ke invoice DOKU
-    if (allOrderParts.length === 1 && latestTx?.amount && !isFreeBypass) {
+    // Jika peserta tunggal dan ada transaksi resmi DOKU, sinkronkan total tagihan ke invoice DOKU jika belum terhitung
+    if (allOrderParts.length === 1 && latestTx?.amount && !isFreeBypass && totalTagihan === 0) {
       const invAmt = Number(latestTx.amount);
       if (invAmt > 0) {
         const singleP = allOrderParts[0];
@@ -833,11 +833,17 @@ registerRouter.post("/dashboard-data", async (c) => {
           cat?.showAduan && (pc.isPassAduan || aduanMatchesFormatted.length > 0)
         );
 
+        const slug = cat?.slug?.toLowerCase() || "";
+        const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
+        const nominalPrice = isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000;
+        const catPrice = pc.isFreePass ? 0 : (cat?.price ?? nominalPrice);
+
         return {
           categoryId: pc.categoryId,
           slug: cat?.slug || "",
           name: cat?.name || "Kategori",
           uniqueId: p.uniqueId || "",
+          price: catPrice,
           juaraLabel: pc.juaraLabel || null,
           certificateNumber: pc.certificateNumber || null,
           isOfficial: cat?.isOfficial || false,
@@ -921,6 +927,9 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Total Tagihan": isFreeBypass ? "0" : partPrice.toString(),
         "Total Belum Bayar": isFreeBypass ? "0" : (partUnpaidMap.get(p.id) || 0).toString(),
         "Total Lunas": isFreeBypass ? partPrice.toString() : (partPaidMap.get(p.id) || 0).toString(),
+        "totalPrice": partPrice,
+        "totalLunas": isFreeBypass ? partPrice : (partPaidMap.get(p.id) || 0),
+        "totalBelumBayar": isFreeBypass ? 0 : (partUnpaidMap.get(p.id) || 0),
         "Kehadiran": primaryPCat?.hadir ? "Hadir" : "Belum",
         "Koordinator": p.koordinatorName || orderKoordinator,
         "isFreeBypass": isFreeBypass,
@@ -943,11 +952,15 @@ registerRouter.post("/dashboard-data", async (c) => {
         const hasKtaInput = Boolean(km || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
         if (!hasKtaInput) return null;
         const isRenewal = Boolean(km?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
+        const pCats = pCatByPart.get(p.id) || [];
+        const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
+        const isPaid = pAllCatsLunas || km?.status === "DALAM_PENGAJUAN" || km?.status === "ACTIVE";
         return {
           participantId: p.uniqueId,
           name: p.name,
           bundleType: isRenewal ? "RENEWAL" : "NEW",
           ktaStatus: km?.status || "ACTIVE",
+          isPaid,
           ktaNumber: km?.ktaNumber || p.noKta || null,
           actionLabel: isRenewal ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)",
           fee: isRenewal ? 80000 : 125000,
@@ -955,19 +968,48 @@ registerRouter.post("/dashboard-data", async (c) => {
       })
       .filter(Boolean);
 
-    const finalInvoiceAmount = latestTx?.amount ? Number(latestTx.amount) : totalTagihan;
     const finalRegistrationType = allOrderParts[0]?.registrationType || (allOrderParts.length > 1 ? "Kolektif" : "Individu");
+
+    const finalTotalTagihan = totalTagihan;
+    const finalTotalBelumBayar = isFreeBypass ? 0 : (allLunas ? 0 : totalBelumBayar);
+    const finalTotalLunas = isFreeBypass ? totalTagihan : totalLunas;
+
+    let evaluatedStatus = primaryStatus;
+    if (isFreeBypass || allLunas) {
+      evaluatedStatus = "LUNAS";
+    } else if (finalTotalLunas > 0 && finalTotalBelumBayar > 0) {
+      evaluatedStatus = "SEBAGIAN_LUNAS";
+    }
+
+    let validDokuUrl: string | null = null;
+    let validDokuExpired: string | null = null;
+    let isDokuExpired = false;
+
+    if (
+      latestTx?.status === "WAITING_PAYMENT" &&
+      latestTx.dokuPaymentUrl &&
+      latestTx.dokuExpiredDate &&
+      new Date(latestTx.dokuExpiredDate) > new Date() &&
+      Number(latestTx.amount) === finalTotalBelumBayar
+    ) {
+      validDokuUrl = latestTx.dokuPaymentUrl;
+      validDokuExpired = latestTx.dokuExpiredDate;
+    } else if (latestTx?.dokuExpiredDate && new Date(latestTx.dokuExpiredDate) <= new Date()) {
+      isDokuExpired = true;
+    }
 
     const payload = {
       orderId: targetOrderId,
       registrationType: finalRegistrationType,
-      statusTagihan: primaryStatus,
+      statusTagihan: evaluatedStatus,
+      rawStatusTagihan: primaryStatus,
       buktiUrl: primaryBukti,
-      total: finalInvoiceAmount,
-      totalPrice: finalInvoiceAmount,
-      totalTagihan: finalInvoiceAmount,
-      totalBelumBayar: isFreeBypass ? 0 : (primaryStatus === "LUNAS" ? 0 : finalInvoiceAmount),
-      totalLunas: primaryStatus === "LUNAS" ? finalInvoiceAmount : 0,
+      total: finalTotalTagihan,
+      totalPrice: finalTotalTagihan,
+      totalTagihan: finalTotalTagihan,
+      totalBelumBayar: finalTotalBelumBayar,
+      sisaTagihan: finalTotalBelumBayar,
+      totalLunas: finalTotalLunas,
       hasPendingParticipants: !allLunas,
       orderStatus,
       koordinator: orderKoordinator,
@@ -977,9 +1019,9 @@ registerRouter.post("/dashboard-data", async (c) => {
       paymentMethod: eventInfo?.paymentMethod || "MANUAL",
       ktaRequirement: eventInfo?.ktaRequirement || "NOT_REQUIRED",
       evaluationTagLabel: eventInfo?.evaluationTagLabel || null,
-      dokuPaymentUrl: latestTx?.status === "WAITING_PAYMENT" ? latestTx.dokuPaymentUrl : null,
-      dokuExpiredDate: latestTx?.dokuExpiredDate || null,
-      isDokuExpired: Boolean(latestTx?.dokuExpiredDate && new Date(latestTx.dokuExpiredDate) <= new Date()),
+      dokuPaymentUrl: validDokuUrl,
+      dokuExpiredDate: validDokuExpired,
+      isDokuExpired,
       invoiceNumber: latestTx?.invoiceNumber || null,
       certificateConfig: (eventInfo?.config as any)?.certificate || null,
       ktaBundles: ktaBundlesList,
