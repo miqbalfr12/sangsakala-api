@@ -1567,6 +1567,31 @@ paymentsRouter.post("/checkout", async (c) => {
     const baseCallback = callbackUrlResult || `https://sangsakala.com/checkout/success?order=${orderId}`;
     const finalCallbackUrl = `${baseCallback}${baseCallback.includes("?") ? "&" : "?"}success=${successToken}&inv=${invoiceNumber}`;
 
+    const lineItems: { name: string; price: number; quantity: number }[] = [];
+    const allOrderCatsDetailed = await db
+      .select({
+        participantName: participants.name,
+        categoryName: eventCategories.name,
+        paymentStatus: participantCategories.paymentStatus,
+        isFreePass: participantCategories.isFreePass,
+        price: eventCategories.price,
+      })
+      .from(participantCategories)
+      .innerJoin(participants, eq(participantCategories.participantId, participants.id))
+      .innerJoin(eventCategories, eq(participantCategories.categoryId, eventCategories.id))
+      .where(eq(participants.orderId, orderId));
+
+    for (const pc of allOrderCatsDetailed) {
+      if (!pc.isFreePass && pc.paymentStatus !== "LUNAS") {
+        const catPrice = pc.price ?? 30000;
+        lineItems.push({
+          name: `${pc.participantName} - ${pc.categoryName}`.slice(0, 50),
+          price: catPrice,
+          quantity: 1,
+        });
+      }
+    }
+
     const dokuResult = await dokuService.createCheckoutSession({
       invoiceNumber,
       amount: payableAmount,
@@ -1577,6 +1602,7 @@ paymentsRouter.post("/checkout", async (c) => {
         email: customerEmail,
       },
       callbackUrlResult: finalCallbackUrl,
+      lineItems,
     });
 
     // Simpan transaksi di database
@@ -1652,6 +1678,14 @@ paymentsRouter.post("/kta-checkout", async (c) => {
 
     const invoiceNumber = `INV-KTA-${ktaMemberId.slice(0, 8)}-${Date.now().toString().slice(-6)}`;
 
+    const lineItems = [
+      {
+        name: `${member.name} - ${isRenewal ? "Perpanjangan KTA" : "Aktivasi KTA Baru"}`.slice(0, 50),
+        price: amount,
+        quantity: 1,
+      },
+    ];
+
     const dokuResult = await dokuService.createCheckoutSession({
       invoiceNumber,
       amount,
@@ -1662,6 +1696,7 @@ paymentsRouter.post("/kta-checkout", async (c) => {
         email: member.email || "",
       },
       callbackUrlResult: callbackUrlResult || "https://sangsakala.com/kta",
+      lineItems,
     });
 
     await db.insert(paymentTransactions).values({
@@ -1885,6 +1920,52 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
     const baseCallback = callbackUrlResult || `https://sangsakala.com/checkout/success?order=${orderId}`;
     const finalCallbackUrl = `${baseCallback}${baseCallback.includes("?") ? "&" : "?"}success=${successToken}&inv=${invoiceNumber}`;
 
+    const lineItems: { name: string; price: number; quantity: number }[] = [];
+
+    // 1. Rincian Kategori Event per Peserta yang belum lunas
+    const allOrderCatsDetailed = await db
+      .select({
+        participantName: participants.name,
+        categoryName: eventCategories.name,
+        paymentStatus: participantCategories.paymentStatus,
+        isFreePass: participantCategories.isFreePass,
+        price: eventCategories.price,
+      })
+      .from(participantCategories)
+      .innerJoin(participants, eq(participantCategories.participantId, participants.id))
+      .innerJoin(eventCategories, eq(participantCategories.categoryId, eventCategories.id))
+      .where(eq(participants.orderId, orderId));
+
+    for (const pc of allOrderCatsDetailed) {
+      if (!pc.isFreePass && pc.paymentStatus !== "LUNAS") {
+        const catPrice = pc.price ?? 30000;
+        lineItems.push({
+          name: `${pc.participantName} - ${pc.categoryName}`.slice(0, 50),
+          price: catPrice,
+          quantity: 1,
+        });
+      }
+    }
+
+    // 2. Rincian KTA (Baru / Perpanjangan) per Peserta
+    for (const item of itemsToProcess) {
+      const rawKta = (item.noKta || item.ktaNumber) && (item.noKta || item.ktaNumber) !== "-" && (item.noKta || item.ktaNumber) !== "--" && (item.noKta || item.ktaNumber) !== "0" && (item.noKta || item.ktaNumber) !== "member-auto"
+        ? String(item.noKta || item.ktaNumber).trim()
+        : null;
+      const isRenewal = item.bundleType === "RENEWAL" || Boolean(rawKta) || item.fee === 80000 || item.bundleFee === 80000 || item.actionLabel?.includes("Perpanjangan") || item.ktaActionLabel?.includes("Perpanjangan");
+      const itemFee = isRenewal
+        ? (item.fee ? Number(item.fee) : (item.bundleFee ? Number(item.bundleFee) : (item.ktaFee ? Number(item.ktaFee) : parseInt(process.env.KTA_PRICE_RENEWAL || "80000"))))
+        : (item.fee ? Number(item.fee) : (item.bundleFee ? Number(item.bundleFee) : (item.ktaFee ? Number(item.ktaFee) : parseInt(process.env.KTA_PRICE_ACTIVATION || "125000"))));
+
+      const ktaLabel = isRenewal ? "Perpanjangan KTA" : "Pembuatan KTA Baru";
+      const pName = item.name || firstPart.name;
+      lineItems.push({
+        name: `${pName} - ${ktaLabel}`.slice(0, 50),
+        price: itemFee,
+        quantity: 1,
+      });
+    }
+
     const dokuResult = await dokuService.createCheckoutSession({
       invoiceNumber,
       amount: totalBundleAmount,
@@ -1895,6 +1976,7 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
         email: firstPart.koordinatorEmail || firstPart.email || "",
       },
       callbackUrlResult: finalCallbackUrl,
+      lineItems,
     });
 
     await db.insert(paymentTransactions).values({

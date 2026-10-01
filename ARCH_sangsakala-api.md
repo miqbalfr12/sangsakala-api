@@ -102,8 +102,8 @@ sangsakala-api/
 │   │       └── sync.ts            # GET /admin/sync (legacy - dinonaktifkan)
 │   │
 │   ├── workers/
-│   │   └── gas-sync.worker.ts  # [DINONAKTIFKAN] BullMQ queue untuk dual-write ke Google Sheets
-│   │                           # enqueueGasSync() sekarang no-op, return "isolated-local"
+│   │   └── gas-sync.worker.ts  # [DEPRECATED / ISOLATED] Sisa worker BullMQ era GAS
+│   │                           # Seluruh route handler tidak lagi memanggil enqueueGasSync()
 │   └── scripts/
 │       ├── migrate-columns.ts  # [ONE-OFF] Skrip migrasi kolom satu arah
 │       └── migrate-coordinator-columns.ts # [ONE-OFF] Skrip migrasi kolom koordinator
@@ -194,7 +194,6 @@ sequenceDiagram
     participant AuthV as verifyRunnerAccess()
     participant DB as PostgreSQL
     participant FS as lib/storage.ts (Bun.write)
-    participant GAS as enqueueGasSync() [NO-OP]
     participant Socket as sangsakala-socket
 
     Runner->>API: POST /queue/upload (Multipart Binary atau JSON Base64)
@@ -223,9 +222,6 @@ sequenceDiagram
 
     API->>DB: INSERT score_queue { eventId, participantId, categoryId, tahapan, localPhotoPath, status: "PENDING", runnerName }
     DB-->>API: queueItem (dengan id UUID)
-
-    API->>GAS: enqueueGasSync("runner-upload", payload) [NO-OP, return "isolated-local"]
-    Note over GAS: Gas Sync dinonaktifkan permanen. Tidak ada side effect.
 
     API--)Socket: fetch(SOCKET_URL/clear-cache, { kategori }) [fire-and-forget, .catch(()=>{})]
     Note over Socket: API tidak await respons socket. Gagal socket tidak gagalkan request.
@@ -896,7 +892,7 @@ flowchart LR
 
 3. **`invalidateViewerCache()` WAJIB dipanggil sebelum trigger socket**: Urutan harus cache-invalidation dulu, baru socket trigger. Jika terbalik, viewer akan mengambil data lama dari cache saat menerima sinyal WebSocket.
 
-4. **`enqueueGasSync()` adalah NO-OP**: Fungsi ini tidak boleh diubah menjadi aktif kembali. Return `"isolated-local"` adalah disengaja.
+4. **Pembersihan Dual-Write GAS**: Seluruh pemanggilan `enqueueGasSync()` telah dicabut dari semua route handler API (`queue`, `payments`, `register`, `absen`, `sync`). Jangan pernah menambahkan kembali pemanggilan atau mekanisme sinkronisasi ke Google Apps Script/Sheets.
 
 5. **`getActiveEvent()` selalu melalui `app_settings`**: Jangan pernah hardcode slug event. Selalu gunakan `getActiveEvent()` atau `getActiveEventSlug()` dari `admin/_helpers.ts`.
 

@@ -12,13 +12,11 @@ import {
   ktaMembers,
   paymentTransactions,
 } from "../db/schema";
-import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { rateLimiter } from "../middleware/rateLimit";
 import { eq, and, or, asc, desc, inArray, ilike } from "drizzle-orm";
 
 export const registerRouter = new Hono();
 
-const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 const DEFAULT_EVENT_SLUG = "indonesia-horsebow-competition-2026";
 
 const registerLimiter = rateLimiter({
@@ -181,15 +179,6 @@ registerRouter.post("/", registerLimiter, async (c) => {
       });
     }
 
-    // Antrekan Dual-Write ke Google Sheets Master di Background via BullMQ (sebagai backup)
-    enqueueGasSync("registration", {
-      action: "registration",
-      type: "registration",
-      spreadsheetId: MASTER_SPREADSHEET_ID,
-      isMaster: true,
-      ...data,
-    }).catch((err) => console.warn("⚠️ [Register] Enqueue GAS warning:", err));
-
     return c.json({
       success: true,
       message: "Pendaftaran berhasil disimpan di database!",
@@ -243,16 +232,6 @@ registerRouter.post("/update-wilayah", async (c) => {
         kabupatenKota: kabClean,
       })
       .where(whereClause);
-
-    // Enqueue dual-write ke Google Spreadsheet Master agar tetap sinkron
-    enqueueGasSync("update-wilayah", {
-      action: "update-wilayah",
-      spreadsheetId: MASTER_SPREADSHEET_ID,
-      isMaster: true,
-      id,
-      provinsi: provClean,
-      kabupatenKota: kabClean,
-    }).catch((err) => console.warn("⚠️ [Update Wilayah] Enqueue GAS warning:", err));
 
     return c.json({
       success: true,
@@ -936,6 +915,7 @@ registerRouter.post("/dashboard-data", async (c) => {
         "bundleKta": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--")),
         "bundleType": (ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--")) ? "RENEWAL" : "NEW",
         "ktaStatus": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status || (p.noKta && p.noKta !== "-" ? "ACTIVE" : null),
+        "isKtaPaid": Boolean((pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS")) || ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status === "DALAM_PENGAJUAN" || ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status === "ACTIVE"),
         "ktaNumber": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || p.noKta || null,
         "ktaActionLabel": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--"))
           ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--")) ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)")

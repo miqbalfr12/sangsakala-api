@@ -14,7 +14,6 @@ import {
   activityLogs,
 } from "../../db/schema";
 import { calculateRambahanScores } from "../../lib/scoring";
-import { enqueueGasSync } from "../../workers/gas-sync.worker";
 import { verifyAccessToken } from "../../lib/jwt";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, desc, asc, or, inArray, ilike } from "drizzle-orm";
@@ -23,8 +22,6 @@ import { getActiveEvent, isUUID } from "../admin/_helpers";
 import { invalidateViewerCache } from "./cache";
 
 export const inputRouter = new Hono();
-
-const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 
 // Schema Input Skor (Mendukung single rambahan atau multi-rambahan batch)
 const rambahanItemSchema = z.object({

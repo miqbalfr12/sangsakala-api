@@ -3,7 +3,6 @@ import { db } from "../../db";
 import { events, appSettings } from "../../db/schema";
 import { eq } from "drizzle-orm";
 
-export const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 export const DEFAULT_EVENT_SLUG = "indonesia-horsebow-competition-2026";
 export const EVENT_SLUG = DEFAULT_EVENT_SLUG;
 

@@ -15,7 +15,6 @@ import {
   aduanMatches,
 } from "../../db/schema";
 import { autoPackCategoryGBT, getNextPaymentSeq } from "../../lib/gbt";
-import { enqueueGasSync } from "../../workers/gas-sync.worker";
 import { verifyPanitiaAccess } from "../../lib/auth-helper";
 import { eq, and, desc, asc, sql, ilike, or, count, inArray } from "drizzle-orm";
 import Papa from "papaparse";
@@ -34,7 +33,6 @@ import {
   cleanString,
   parseDateToISO,
   normalizeCategorySlug,
-  MASTER_SPREADSHEET_ID,
   EVENT_SLUG,
   getActiveEvent,
 } from "./_helpers";

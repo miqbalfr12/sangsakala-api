@@ -1,5 +1,11 @@
 import { createHash, createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 
+export interface DokuLineItem {
+  name: string;
+  price: number;
+  quantity: number;
+}
+
 export interface CreateCheckoutSessionParams {
   invoiceNumber: string;
   amount: number;
@@ -11,6 +17,7 @@ export interface CreateCheckoutSessionParams {
   };
   callbackUrlResult?: string;
   paymentMethodTypes?: string[];
+  lineItems?: DokuLineItem[];
 }
 
 export interface DokuCheckoutResult {
@@ -77,13 +84,23 @@ export class DokuCheckoutService {
 
     const cleanPhone = (params.customer.phone || "08123456789").replace(/[^0-9]/g, "");
 
-    const payload = {
+    const payload: any = {
       order: {
         amount: Math.round(params.amount),
         invoice_number: params.invoiceNumber,
         currency: "IDR",
         callback_url_result: params.callbackUrlResult,
         auto_redirect: true,
+        ...(Array.isArray(params.lineItems) && params.lineItems.length > 0 &&
+        params.lineItems.reduce((acc, it) => acc + (Math.round(it.price) * (it.quantity || 1)), 0) === Math.round(params.amount)
+          ? {
+              line_items: params.lineItems.map((it) => ({
+                name: String(it.name).slice(0, 50),
+                price: Math.round(it.price),
+                quantity: it.quantity || 1,
+              })),
+            }
+          : {}),
       },
       payment: {
         payment_due_date: params.dueDateMinutes ?? 120, // 2 jam default

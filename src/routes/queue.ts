@@ -10,15 +10,12 @@ import {
   activityLogs,
 } from "../db/schema";
 import { saveBase64File, saveBinaryFile } from "../lib/storage";
-import { enqueueGasSync } from "../workers/gas-sync.worker";
 import { verifyAccessToken } from "../lib/jwt";
 import bcrypt from "bcryptjs";
 import { eq, and, desc, asc } from "drizzle-orm";
 import { getActiveEvent, getActiveEventSlug, isUUID } from "./admin/_helpers";
 
 export const queueRouter = new Hono();
-
-const MASTER_SPREADSHEET_ID = "1IXJWpsUVXHJ0BOEfzyFypFzgXbssNgPBEpDVG23Gi_8";
 
 // Schema Upload Runner
 const uploadSchema = z.object({
@@ -203,28 +200,6 @@ queueRouter.post("/upload", async (c) => {
         status: "PENDING",
       })
       .returning();
-
-    // Antrekan Sinkronisasi Dual-Write ke Google Sheets di Background
-    // BYPASS: Jangan sinkronkan ke Master Spreadsheet live jika kategori simulasi/demo lokal
-    if (category?.slug !== "demo-template") {
-      enqueueGasSync("runner-upload", {
-        action: "runner-upload",
-        isMaster: true,
-        spreadsheetId: MASTER_SPREADSHEET_ID,
-        runnerName: finalRunnerName,
-        idPeserta: data.idPeserta,
-        namaPeserta: data.namaPeserta,
-        kategori: data.kategori,
-        tahapan: data.tahapan,
-        arrowCount: data.arrowCount,
-        ssId: data.ssId || (category ? category.spreadsheetId : ""),
-        fileBase64: data.fileBase64,
-        mimeType: data.mimeType,
-        fileName: data.fileName,
-      }).catch((err) => console.warn("⚠️ [Queue] Enqueue GAS error:", err));
-    } else {
-      console.log(`🔒 [Queue Sandbox] Upload scorecard untuk ${data.idPeserta} (${category.name}) disimpan lokal, GAS sync di-bypass.`);
-    }
 
     // Beritahu Socket Server untuk pre-warm & refresh cache realtime
     const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
