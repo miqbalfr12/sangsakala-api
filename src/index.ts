@@ -12,6 +12,7 @@ import { absenRouter } from "./routes/absen";
 import { adminRouter } from "./routes/admin";
 import { registerRouter } from "./routes/register";
 import { ktaRouter } from "./routes/kta";
+import pkg from "../package.json";
 
 const app = new Hono();
 
@@ -51,7 +52,7 @@ const getHealthInfo = async (c: any) => {
   return c.json({
     status: dbStatus === "connected" ? "ok" : "degraded",
     service: "sangsakala-api",
-    version: "1.0.0",
+    version: pkg.version,
     database: dbStatus,
     uptimeSeconds: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
