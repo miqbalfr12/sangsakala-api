@@ -1746,12 +1746,26 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
 });
 
 // ==========================================
-// 11. POST /payments/doku-notify (Webhook Notification dari DOKU)
+// 11. GET & POST /payments/doku-notify (Webhook Notification dari DOKU)
 // ==========================================
+paymentsRouter.get("/doku-notify", async (c) => {
+  return c.json({
+    status: "OK",
+    service: "Sangsakala DOKU Webhook Notification Endpoint",
+    time: new Date().toISOString(),
+  });
+});
+
 paymentsRouter.post("/doku-notify", async (c) => {
+  console.log("==================================================");
+  console.log(`📥 [DOKU Webhook] INCOMING POST ${c.req.path} at ${new Date().toISOString()}`);
   try {
+    const allHeaders = c.req.header();
+    console.log("📥 [DOKU Webhook Headers]:", JSON.stringify(allHeaders, null, 2));
+
     // 1. Ambil RAW text body (Kritis: jangan panggil c.req.json() dulu agar bytes utuh untuk digest)
     const rawBody = await c.req.text();
+    console.log("📥 [DOKU Webhook Raw Body]:", rawBody);
 
     const signature = c.req.header("signature") || c.req.header("Signature") || "";
     const clientId = c.req.header("client-id") || c.req.header("Client-Id") || "";
@@ -1759,11 +1773,13 @@ paymentsRouter.post("/doku-notify", async (c) => {
     const timestamp = c.req.header("request-timestamp") || c.req.header("Request-Timestamp") || "";
 
     // 2. Verifikasi signature HMAC-SHA256
-    const isValid = dokuService.verifyWebhookSignature(signature, clientId, requestId, timestamp, rawBody);
+    const isValid = dokuService.verifyWebhookSignature(signature, clientId, requestId, timestamp, rawBody, c.req.path);
     if (!isValid) {
-      console.error("🚨 [DOKU Webhook] Signature TIDAK VALID:", { clientId, requestId, timestamp });
+      console.error("🚨 [DOKU Webhook] Signature TIDAK VALID!", { clientId, requestId, timestamp, receivedSig: signature });
       return c.text("Invalid Signature", 401);
     }
+
+    console.log("✅ [DOKU Webhook] Signature VALID! Memproses payload...");
 
     // 3. Parse JSON payload
     const payload = JSON.parse(rawBody);

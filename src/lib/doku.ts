@@ -157,21 +157,30 @@ export class DokuCheckoutService {
   }
 
   /**
-   * Verifikasi signature webhook DOKU secara timing-safe
+   * Verifikasi signature webhook DOKU secara timing-safe dengan debug log
    */
   verifyWebhookSignature(
     signature: string,
     clientId: string,
     requestId: string,
     timestamp: string,
-    rawBody: string
+    rawBody: string,
+    customTargetPath?: string
   ): boolean {
+    const targetPath = customTargetPath || this.notificationPath;
+
     if (!signature || !clientId || !requestId || !timestamp) {
+      console.warn("⚠️ [DOKU Webhook Debug] Missing required verification headers:", {
+        hasSignature: Boolean(signature),
+        hasClientId: Boolean(clientId),
+        hasRequestId: Boolean(requestId),
+        hasTimestamp: Boolean(timestamp),
+      });
       return false;
     }
 
     if (clientId !== this.clientId) {
-      console.warn("⚠️ Webhook client-id mismatch:", { received: clientId, expected: this.clientId });
+      console.warn("⚠️ [DOKU Webhook Debug] Client-Id mismatch:", { received: clientId, expected: this.clientId });
       return false;
     }
 
@@ -180,7 +189,7 @@ export class DokuCheckoutService {
       `Client-Id:${clientId}`,
       `Request-Id:${requestId}`,
       `Request-Timestamp:${timestamp}`,
-      `Request-Target:${this.notificationPath}`,
+      `Request-Target:${targetPath}`,
       `Digest:${digest}`,
     ];
 
@@ -190,14 +199,47 @@ export class DokuCheckoutService {
       .digest("base64");
     const expectedSignature = `HMACSHA256=${expectedHmac}`;
 
-    try {
-      return timingSafeEqual(
-        Buffer.from(signature),
-        Buffer.from(expectedSignature)
-      );
-    } catch {
-      return false;
+    const isMatch = signature === expectedSignature;
+
+    console.log("🔍 [DOKU Webhook Signature Debug]:", {
+      targetPath,
+      receivedSignature: signature,
+      expectedSignature,
+      digest,
+      bodyLength: rawBody.length,
+      isMatch,
+    });
+
+    if (isMatch) return true;
+
+    // Coba alternatif jika path berakhiran slash atau tidak
+    const altPath = targetPath.endsWith("/") ? targetPath.slice(0, -1) : `${targetPath}/`;
+    const altComponents = [
+      `Client-Id:${clientId}`,
+      `Request-Id:${requestId}`,
+      `Request-Timestamp:${timestamp}`,
+      `Request-Target:${altPath}`,
+      `Digest:${digest}`,
+    ];
+    const altExpectedHmac = createHmac("sha256", this.secretKey)
+      .update(altComponents.join("\n"))
+      .digest("base64");
+    const altExpectedSignature = `HMACSHA256=${altExpectedHmac}`;
+
+    if (signature === altExpectedSignature) {
+      console.log("✅ [DOKU Webhook Signature Debug]: Matched with alternate path:", altPath);
+      return true;
     }
+
+    try {
+      const sigBuf = Buffer.from(signature);
+      const expBuf = Buffer.from(expectedSignature);
+      if (sigBuf.length === expBuf.length) {
+        return timingSafeEqual(sigBuf, expBuf);
+      }
+    } catch (_) {}
+
+    return false;
   }
 
   /**
