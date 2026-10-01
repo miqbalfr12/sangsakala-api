@@ -918,14 +918,19 @@ registerRouter.post("/dashboard-data", async (c) => {
       })
       .filter(Boolean);
 
+    const finalInvoiceAmount = latestTx?.amount ? Number(latestTx.amount) : totalTagihan;
+    const finalRegistrationType = allOrderParts[0]?.registrationType || (allOrderParts.length > 1 ? "Kolektif" : "Individu");
+
     const payload = {
       orderId: targetOrderId,
+      registrationType: finalRegistrationType,
       statusTagihan: primaryStatus,
       buktiUrl: primaryBukti,
-      total: primaryTotal,
-      totalTagihan,
-      totalBelumBayar,
-      totalLunas,
+      total: finalInvoiceAmount,
+      totalPrice: finalInvoiceAmount,
+      totalTagihan: finalInvoiceAmount,
+      totalBelumBayar: isFreeBypass ? 0 : (primaryStatus === "LUNAS" ? 0 : finalInvoiceAmount),
+      totalLunas: primaryStatus === "LUNAS" ? finalInvoiceAmount : 0,
       hasPendingParticipants: !allLunas,
       orderStatus,
       koordinator: orderKoordinator,

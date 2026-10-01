@@ -967,6 +967,101 @@ export async function fulfillEventRegistrationPayment(
   // Kirim WhatsApp e-ticket otomatis
   const firstPart = affectedParticipants[0];
   const targetPhone = firstPart?.koordinatorWhatsapp || firstPart?.whatsapp;
+
+  // Siapkan data detail peserta, kategori, dan bundling KTA untuk format WA lengkap
+  const partIds = affectedParticipants.map((p) => p.id);
+  const allPCats = await db.query.participantCategories.findMany();
+  const pCatsByPart = new Map<string, typeof allPCats>();
+  for (const pc of allPCats) {
+    if (partIds.includes(pc.participantId)) {
+      const list = pCatsByPart.get(pc.participantId) || [];
+      list.push(pc);
+      pCatsByPart.set(pc.participantId, list);
+    }
+  }
+
+  const allCats = await db.query.eventCategories.findMany();
+  const catMap = new Map(allCats.map((c) => [c.id, c]));
+
+  // Ambil data transaksi & KTA bundling
+  const latestTx = await db.query.paymentTransactions.findFirst({
+    where: eq(paymentTransactions.orderId, firstPart.orderId),
+    orderBy: [desc(paymentTransactions.createdAt)],
+  });
+
+  const bundleKtaMemberIds: string[] = Array.isArray((latestTx?.webhookPayload as any)?.bundleKtaMemberIds)
+    ? (latestTx?.webhookPayload as any).bundleKtaMemberIds
+    : (latestTx?.ktaMemberId ? [latestTx.ktaMemberId] : []);
+
+  let relatedKtaMembers: any[] = [];
+  if (bundleKtaMemberIds.length > 0) {
+    relatedKtaMembers = await db.query.ktaMembers.findMany({
+      where: inArray(ktaMembers.id, bundleKtaMemberIds),
+    });
+  }
+  const partNames = affectedParticipants.map((p) => (p.name || "").trim().toLowerCase());
+  if (relatedKtaMembers.length === 0 && partNames.length > 0) {
+    const allMembers = await db.query.ktaMembers.findMany();
+    relatedKtaMembers = allMembers.filter((m) =>
+      partNames.includes((m.name || "").trim().toLowerCase())
+    );
+  }
+
+  let participantsDetailStr = "";
+  const bundledParticipants: { name: string; action: string }[] = [];
+
+  affectedParticipants.forEach((p, index) => {
+    participantsDetailStr += `[${p.uniqueId}] ${p.name}\n`;
+    const cleanSekolah = p.asalSekolah?.trim();
+    if (cleanSekolah && cleanSekolah !== "-" && cleanSekolah.toLowerCase() !== "none") {
+      participantsDetailStr += `> Asal sekolah : ${cleanSekolah}\n`;
+    }
+    const cleanNisn = p.nisn?.trim();
+    if (cleanNisn && cleanNisn !== "-" && cleanNisn.toLowerCase() !== "none") {
+      participantsDetailStr += `> NISN : ${cleanNisn}\n`;
+    }
+    const cleanKta = p.noKta?.trim();
+    if (cleanKta && cleanKta !== "-" && cleanKta.toLowerCase() !== "none") {
+      participantsDetailStr += `> KTA: ${cleanKta}\n`;
+    }
+
+    const pCats = pCatsByPart.get(p.id) || [];
+    const catNames = pCats
+      .map((pc: any) => catMap.get(pc.categoryId)?.slug || catMap.get(pc.categoryId)?.name || "Kategori")
+      .join(", ");
+    participantsDetailStr += `> Kategori : ${catNames || "-"}\n`;
+
+    const km = relatedKtaMembers.find(
+      (m: any) => (m.name || "").trim().toLowerCase() === (p.name || "").trim().toLowerCase()
+    );
+    if (km) {
+      const isRenewal = Boolean(km.ktaNumber && km.ktaNumber !== "-" && km.ktaNumber !== "--");
+      const ktaAction = isRenewal ? "Perpanjangan KTA (+ Rp 80.000)" : "Buat KTA Baru (+ Rp 125.000)";
+      participantsDetailStr += `> Layanan KTA: ${ktaAction}\n`;
+      bundledParticipants.push({
+        name: p.name,
+        action: isRenewal ? "Perpanjang (+ Rp 80.000)" : "Buat Baru (+ Rp 125.000)",
+      });
+    }
+
+    if (index < affectedParticipants.length - 1) {
+      participantsDetailStr += `\n`;
+    }
+  });
+
+  let bundleSectionStr = "";
+  if (bundledParticipants.length > 0) {
+    bundleSectionStr = `\n*LAYANAN TAMBAHAN (KTA FESPATI GARUT):*\n` +
+      bundledParticipants.map((bp) => `> ${bp.name}: ${bp.action}`).join("\n") + "\n";
+  }
+
+  const totalAmount = options.amount
+    ? options.amount
+    : latestTx?.amount
+    ? Number(latestTx.amount)
+    : affectedParticipants.reduce((sum, p) => sum + (p.totalPrice || 0), 0);
+  const totalPaidStr = `Rp ${Number(totalAmount).toLocaleString("id-ID")}`;
+
   if (targetPhone) {
     const eventInfo = firstPart.eventId
       ? await db.query.events.findFirst({ where: eq(events.id, firstPart.eventId) })
@@ -989,7 +1084,15 @@ Yth. *${firstPart.koordinatorName || firstPart.name}*,
 Alhamdulillah, pembayaran untuk *${eventName}* telah kami terima secara lunas melalui ${options.paymentChannel || "DOKU Payment Gateway"}.
 
 📋 *Nomor Order*: ${firstPart.orderId}
-👥 *Jumlah Peserta*: ${affectedParticipants.length} orang
+> Tipe: ${firstPart.registrationType || (affectedParticipants.length > 1 ? "Kolektif" : "Individu")}
+> Klub: ${firstPart.kontingen || firstPart.koordinatorKlub || "-"}
+> Wilayah: ${[firstPart.kabupatenKota, firstPart.provinsi].filter(Boolean).join(", ") || "-"}
+
+*DATA PESERTA:*
+${participantsDetailStr}
+${bundleSectionStr}
+*Total Pembayaran: ${totalPaidStr}*
+> Metode/Channel: ${options.paymentChannel || "DOKU Payment Gateway"}
 🎯 *Status*: LUNAS & Bantalan (G-BT) telah dialokasikan otomatis.
 
 Buka E-Ticket & jadwal bantalan Anda di:
@@ -1030,30 +1133,21 @@ _Panitia Pelaksana & Tim IT Sangsakala_`;
     }
 
     if (wagPanitia && firstPart) {
-      let participantsSummary = "";
-      affectedParticipants.forEach((p, idx) => {
-        participantsSummary += `[${p.uniqueId}] ${p.name}\n`;
-      });
-
-      const totalAmount = options.amount
-        ? options.amount
-        : affectedParticipants.reduce((sum, p) => sum + (p.totalPrice || 0), 0);
-      const totalPaidStr = `Rp ${Number(totalAmount).toLocaleString("id-ID")}`;
-
       const adminPanitiaMsg = `💰 *PEMBAYARAN DITERIMA (LUNAS)!* 💰
 
 Alhamdulillah, ada pembayaran masuk untuk event *${eventName}*.
 
 Order ID: ${firstPart.orderId}
-> Tipe: ${firstPart.registrationType || "Individu"}
+> Tipe: ${firstPart.registrationType || (affectedParticipants.length > 1 ? "Kolektif" : "Individu")}
 Penanggung Jawab: ${firstPart.koordinatorName || firstPart.name}
 > Klub: ${firstPart.kontingen || firstPart.koordinatorKlub || "-"}
 > Wilayah: ${[firstPart.kabupatenKota, firstPart.provinsi].filter(Boolean).join(", ") || "-"}
 > WhatsApp: ${firstPart.koordinatorWhatsapp || firstPart.whatsapp || "-"}
 
-DATA PESERTA:
-${participantsSummary}
-Total Tagihan: *${totalPaidStr}*
+*DATA PESERTA:*
+${participantsDetailStr}
+${bundleSectionStr}
+*Total Tagihan: ${totalPaidStr}*
 > Metode/Channel: ${options.paymentChannel || "DOKU Payment Gateway"}
 > Status: *LUNAS (Terverifikasi Otomatis)*
 
@@ -1109,13 +1203,36 @@ export async function fulfillKtaPayment(
     ? `Rp ${options.amount.toLocaleString("id-ID")}`
     : tipeKta.includes("Baru") ? "Rp 125.000" : "Rp 80.000";
 
+  let clubDisplay = member.kontingen || (member as any).clubName || "";
+  if (!clubDisplay || clubDisplay === "-") {
+    const relatedPart = await db.query.participants.findFirst({
+      where: eq(participants.name, member.name),
+    });
+    clubDisplay = relatedPart?.kontingen || relatedPart?.koordinatorKlub || "-";
+    if (clubDisplay && clubDisplay !== "-" && !member.kontingen) {
+      await db
+        .update(ktaMembers)
+        .set({ kontingen: clubDisplay })
+        .where(eq(ktaMembers.id, ktaMemberId))
+        .catch(() => {});
+    }
+  }
+
   // 1. Notifikasi WhatsApp ke pendaftar KTA
   if (member.whatsapp) {
     const waMsg = `🪪 *PEMBAYARAN KTA DITERIMA — FESPATI GARUT*
 
 Yth. *${member.name}*,
 
-Alhamdulillah, pembayaran untuk *${tipeKta}* sebesar *${nominalStr}* sukses diverifikasi via ${options.paymentChannel || "DOKU"}.
+Alhamdulillah, pembayaran untuk *${tipeKta}* sebesar *${nominalStr}* sukses diverifikasi via ${options.paymentChannel || "DOKU Payment Gateway"}.
+
+📋 *RINCIAN PENGAJUAN KTA:*
+👤 *Nama Anggota*: ${member.name}
+🪪 *Nomor KTA*: ${member.ktaNumber || "(Pengajuan Baru)"}
+🏹 *Klub/Pangkalan*: ${clubDisplay || "-"}
+📱 *WhatsApp*: ${member.whatsapp || "-"}
+🏷️ *Jenis Layanan*: ${tipeKta}
+💰 *Biaya KTA*: ${nominalStr}
 
 📌 *Status*: DALAM PROSES PENGAJUAN KE FESPATI PUSAT
 Pengurus FESPATI Garut sedang memproses pengajuan nomor KTA Anda ke Pengurus Pusat. Anda akan menerima notifikasi begitu KTA resmi aktif.
@@ -1133,21 +1250,6 @@ _Pengurus FESPATI Kabupaten Garut_`;
 
   // 2. Tembusan Laporan ke WhatsApp Group Pengurus FESPATI Garut (Fire-and-Forget)
   const WAG_PENGURUS_KTA = process.env.WAG_KTA_NOTIFICATION || "120363428855563202@g.us";
-
-  let clubDisplay = member.kontingen || (member as any).clubName || "";
-  if (!clubDisplay || clubDisplay === "-") {
-    const relatedPart = await db.query.participants.findFirst({
-      where: eq(participants.name, member.name),
-    });
-    clubDisplay = relatedPart?.kontingen || relatedPart?.koordinatorKlub || "-";
-    if (clubDisplay && clubDisplay !== "-" && !member.kontingen) {
-      await db
-        .update(ktaMembers)
-        .set({ kontingen: clubDisplay })
-        .where(eq(ktaMembers.id, ktaMemberId))
-        .catch(() => {});
-    }
-  }
 
   const groupMsg = `🔔 *NOTIFIKASI PEMBAYARAN KTA — PENGURUS FESPATI GARUT*
 
