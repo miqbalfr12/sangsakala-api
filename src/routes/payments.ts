@@ -1062,13 +1062,13 @@ export async function fulfillEventRegistrationPayment(
     : affectedParticipants.reduce((sum, p) => sum + (p.totalPrice || 0), 0);
   const totalPaidStr = `Rp ${Number(totalAmount).toLocaleString("id-ID")}`;
 
-  if (targetPhone) {
-    const eventInfo = firstPart.eventId
-      ? await db.query.events.findFirst({ where: eq(events.id, firstPart.eventId) })
-      : null;
-    const eventName = eventInfo?.name || "Event Panahan FESPATI";
-    const eventSlug = eventInfo?.slug || "scoring-day-selekcab-garut-2026";
+  const eventInfo = firstPart?.eventId
+    ? await db.query.events.findFirst({ where: eq(events.id, firstPart.eventId) })
+    : null;
+  const eventName = eventInfo?.name || "Event Panahan FESPATI";
+  const eventSlug = eventInfo?.slug || "scoring-day-selekcab-garut-2026";
 
+  if (targetPhone) {
     // Jika peserta hanya 1, link langsung ke dashboard peserta (?peserta=P-XXXXXX)
     // Jika kolektif / lebih dari 1, link ke dashboard kolektif (?kolektif=ORD-XXXXXX)
     const isSingle = affectedParticipants.length === 1;
@@ -1106,12 +1106,109 @@ _Panitia Pelaksana & Tim IT Sangsakala_`;
     );
   }
 
+  // 1b. Jika pendaftaran kolektif (> 1 peserta), kirimkan tanda terima & link dashboard individu per atlet
+  if (affectedParticipants.length > 1) {
+    const coordinatorPhone = (firstPart.koordinatorWhatsapp || firstPart.whatsapp || "").trim();
+    const coordinatorName = firstPart.koordinatorName || firstPart.name || "Koordinator";
+    const coordinatorClub = firstPart.kontingen || firstPart.koordinatorKlub || "-";
+    const collectiveDashboardUrl = `https://${eventSlug}.sangsakala.com/dashboard?kolektif=${firstPart.orderId}`;
+
+    const coordPhoneDigits = coordinatorPhone.replace(/[^0-9]/g, "");
+    const normCoordPhone = coordPhoneDigits.startsWith("0") ? "62" + coordPhoneDigits.slice(1) : coordPhoneDigits;
+
+    for (let i = 0; i < affectedParticipants.length; i++) {
+      const p = affectedParticipants[i];
+      if (!p) continue;
+      const pCats = pCatsByPart.get(p.id) || [];
+      const catNames = pCats
+        .map((pc: any) => catMap.get(pc.categoryId)?.slug || catMap.get(pc.categoryId)?.name || "Kategori")
+        .join(", ");
+
+      const cleanSekolah = p.asalSekolah?.trim();
+      const cleanNisn = p.nisn?.trim();
+      const cleanKta = p.noKta?.trim();
+
+      const km = relatedKtaMembers.find(
+        (m: any) => (m.name || "").trim().toLowerCase() === (p.name || "").trim().toLowerCase()
+      );
+      let ktaActionStr = "";
+      if (km) {
+        const isRenewal = Boolean(km.ktaNumber && km.ktaNumber !== "-" && km.ktaNumber !== "--");
+        ktaActionStr = isRenewal ? "Perpanjangan KTA (+ Rp 80.000)" : "Buat KTA Baru (+ Rp 125.000)";
+      }
+
+      const personalDashboardUrl = `https://${eventSlug}.sangsakala.com/dashboard?peserta=${p.uniqueId}`;
+      const rawAthletePhone = (p.whatsapp || "").trim();
+      const cleanDigits = rawAthletePhone.replace(/[^0-9]/g, "");
+      const hasAthletePhone = cleanDigits.length >= 8 && rawAthletePhone !== "-" && rawAthletePhone !== "0";
+      const normAthletePhone = cleanDigits.startsWith("0") ? "62" + cleanDigits.slice(1) : cleanDigits;
+
+      // Jeda singkat antar pesan agar tidak membebani antrian WhatsApp gateway
+      await new Promise((resolve) => setTimeout(resolve, 600));
+
+      if (hasAthletePhone && normAthletePhone !== normCoordPhone) {
+        // KASUS 1: Atlet mencantumkan nomor WhatsApp pribadi
+        const athleteMsg = `🏹 *TANDA TERIMA PENDAFTARAN ATLET — SANGSAKALA*
+
+Yth. *${p.name}*,
+
+Alhamdulillah, pendaftaran Anda untuk event *${eventName}* telah resmi *LUNAS* dan terkonfirmasi dalam rombongan kolektif *${coordinatorClub}*.
+
+📋 *RINCIAN ATLET:*
+👤 *Nama Peserta*: ${p.name}
+🪪 *ID Peserta*: ${p.uniqueId}
+🎯 *Kategori*: ${catNames || "-"}
+${cleanSekolah && cleanSekolah !== "-" && cleanSekolah.toLowerCase() !== "none" ? `🏫 *Asal Sekolah*: ${cleanSekolah}\n` : ""}${cleanNisn && cleanNisn !== "-" && cleanNisn.toLowerCase() !== "none" ? `🔢 *NISN*: ${cleanNisn}\n` : ""}${cleanKta && cleanKta !== "-" && cleanKta.toLowerCase() !== "none" ? `🪪 *No. KTA*: ${cleanKta}\n` : ""}${ktaActionStr ? `✨ *Layanan KTA*: ${ktaActionStr}\n` : ""}📋 *Nomor Order*: ${p.orderId}
+👥 *Penanggung Jawab Kontingen*: ${coordinatorName}
+🎯 *Status*: LUNAS & Bantalan (G-BT) telah dialokasikan otomatis.
+
+Buka E-Ticket, QR Code absen, dan jadwal bantalan Anda di:
+🔗 ${personalDashboardUrl}
+
+*(Anda juga dapat melihat status seluruh kontingen di Dashboard Kolektif)*:
+🔗 ${collectiveDashboardUrl}
+
+Selamat bertanding dan junjung tinggi sportivitas!
+_Panitia Pelaksana & Tim IT Sangsakala_`;
+
+        sendWhatsAppMessage(rawAthletePhone, athleteMsg).catch((err) =>
+          console.warn(`⚠️ [Fulfill Event] Gagal kirim WA ke atlet ${p.name} (${rawAthletePhone}):`, err)
+        );
+      } else if (coordinatorPhone) {
+        // KASUS 2: Atlet TIDAK mengisi nomor WhatsApp pribadi (atau mengisi nomor koordinator)
+        const isSelf = p.name.trim().toLowerCase() === coordinatorName.trim().toLowerCase();
+
+        const coordForwardMsg = `🏹 *TANDA TERIMA PESERTA #${i + 1} (UNTUK DITERUSKAN) — SANGSAKALA*
+
+Yth. *${coordinatorName}* (Penanggung Jawab Kontingen),
+
+Berikut adalah data tanda terima dan link dashboard individu untuk atlet rombongan Anda:
+
+👤 *Nama Peserta*: ${p.name}
+🪪 *ID Peserta*: ${p.uniqueId}
+🎯 *Kategori*: ${catNames || "-"}
+${cleanSekolah && cleanSekolah !== "-" && cleanSekolah.toLowerCase() !== "none" ? `🏫 *Asal Sekolah*: ${cleanSekolah}\n` : ""}${cleanNisn && cleanNisn !== "-" && cleanNisn.toLowerCase() !== "none" ? `🔢 *NISN*: ${cleanNisn}\n` : ""}${cleanKta && cleanKta !== "-" && cleanKta.toLowerCase() !== "none" ? `🪪 *No. KTA*: ${cleanKta}\n` : ""}${ktaActionStr ? `✨ *Layanan KTA*: ${ktaActionStr}\n` : ""}📋 *Nomor Order*: ${p.orderId}
+🎯 *Status*: LUNAS & Bantalan (G-BT) telah dialokasikan otomatis.
+
+Link Dashboard Pribadi Atlet (E-Ticket, QR Absen, Jadwal Bantalan):
+🔗 ${personalDashboardUrl}
+
+${!isSelf ? `⚠️ *CATATAN PENTING UNTUK KOORDINATOR:*
+Peserta ini *tidak mencantumkan nomor WhatsApp pribadi* pada saat pendaftaran kolektif.
+Tolong *teruskan pesan ini ke peserta/wali yang bersangkutan*, atau *simpan pesan ini untuk keperluan absen/daftar ulang peserta* saat tiba di lokasi lomba.\n\n` : `💡 *CATATAN:* Ini adalah link dashboard individu Anda sebagai atlet peserta sekaligus koordinator.\n\n`}Sebagai pemegang tanggung jawab (koordinator), Anda disarankan untuk memonitoring seluruh data atlet, absensi, dan jadwal bantalan kontingen melalui:
+🔗 *Dashboard Kolektif*: ${collectiveDashboardUrl}
+
+_Panitia Pelaksana & Tim IT Sangsakala_`;
+
+        sendWhatsAppMessage(coordinatorPhone, coordForwardMsg).catch((err) =>
+          console.warn(`⚠️ [Fulfill Event] Gagal kirim WA forwarding ke koordinator untuk atlet ${p.name}:`, err)
+        );
+      }
+    }
+  }
+
   // 2. Notifikasi Uang Masuk ke WAG Panitia Event
   try {
-    const eventInfo = firstPart?.eventId
-      ? await db.query.events.findFirst({ where: eq(events.id, firstPart.eventId) })
-      : null;
-    const eventName = eventInfo?.name || "Event Panahan FESPATI";
     const eventConfig = (eventInfo?.config as any) || {};
 
     let wagPanitia = eventConfig?.wagNotification || eventConfig?.wagGroup;
