@@ -1,5 +1,5 @@
 const postgres = require('postgres');
-const sql = postgres('postgresql://postgres:Baelz12@localhost:5432/sangsakala');
+const sql = postgres(process.env.DATABASE_URL || 'postgresql://postgres:Baelz12@localhost:5432/sangsakala');
 async function run() {
   console.log("Creating fespati_clubs...");
   await sql.unsafe(`CREATE TABLE IF NOT EXISTS fespati_clubs (

@@ -947,6 +947,9 @@ export async function fulfillEventRegistrationPayment(
     const catMapForGuard = new Map(allCatsForGuard.map((c) => [c.id, c]));
 
     for (const part of affectedParticipants) {
+      const eventInfo = await db.query.events.findFirst({ where: eq(events.id, part.eventId) });
+      const isScoringEvent = (eventInfo?.slug || "").toLowerCase().includes("scoring");
+
       const pCats = await db.query.participantCategories.findMany({
         where: eq(participantCategories.participantId, part.id),
       });
@@ -955,8 +958,19 @@ export async function fulfillEventRegistrationPayment(
         const cat = catMapForGuard.get(pc.categoryId);
         const slug = cat?.slug?.toLowerCase() || "";
         const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
-        const nominalPrice = isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000;
-        outstandingBeforeFulfill += cat?.price ?? nominalPrice;
+        
+        let finalPrice = cat?.price;
+        if (isOfficial) {
+          finalPrice = 65000;
+        } else if (slug.includes("demo")) {
+          finalPrice = 10000;
+        } else if (isScoringEvent) {
+          finalPrice = 30000;
+        } else {
+          finalPrice = finalPrice ?? 185000;
+        }
+
+        outstandingBeforeFulfill += finalPrice;
       }
     }
 
