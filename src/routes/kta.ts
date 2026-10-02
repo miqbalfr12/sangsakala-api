@@ -58,7 +58,7 @@ ktaRouter.get("/verify/:ktaNumber", async (c) => {
   }
 
   const member = await db.query.ktaMembers.findFirst({
-    where: eq(ktaMembers.ktaNumber, cleanKta),
+    where: sql`TRIM(${ktaMembers.ktaNumber}) = ${cleanKta}`,
   });
 
   // 2. KTA tidak ditemukan
@@ -288,7 +288,7 @@ ktaRouter.post("/renew", async (c) => {
     }
 
     const member = await db.query.ktaMembers.findFirst({
-      where: eq(ktaMembers.ktaNumber, String(ktaNumber).trim()),
+      where: sql`TRIM(${ktaMembers.ktaNumber}) = ${String(ktaNumber).trim()}`,
     });
 
     if (!member) {
@@ -604,6 +604,11 @@ ktaRouter.post("/admin/create", requireAuth, async (c) => {
       .insert(ktaMembers)
       .values({
         ...body,
+        name: typeof body.name === 'string' ? body.name.trim() : body.name,
+        ktaNumber: typeof body.ktaNumber === 'string' && body.ktaNumber.trim() ? body.ktaNumber.trim() : null,
+        whatsapp: typeof body.whatsapp === 'string' ? body.whatsapp.trim() : body.whatsapp,
+        email: typeof body.email === 'string' ? body.email.trim() : body.email,
+        kontingen: typeof body.kontingen === 'string' ? body.kontingen.trim() : body.kontingen,
         approvedBy: user.name,
         approvedAt: body.status === "ACTIVE" ? new Date() : null,
         notes: body.notes || `Input manual oleh ${user.name}`,
