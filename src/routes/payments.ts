@@ -335,6 +335,22 @@ paymentsRouter.get("/pending", async (c) => {
       }
     }
 
+    // Sinkronisasi dengan paymentTransactions jika ada BUNDLE KTA
+    for (const mapObj of [belumBayarMap, pendingOrdersMap, ditolakMap]) {
+      for (const key of Object.keys(mapObj)) {
+        const order = mapObj[key];
+        const latestTx = await db.query.paymentTransactions.findFirst({
+          where: eq(paymentTransactions.orderId, order.orderId),
+          orderBy: [desc(paymentTransactions.createdAt)],
+        });
+        if (latestTx && latestTx.amount > order.totalTagihan) {
+          order.totalTagihan = latestTx.amount;
+          order.totalBelumBayar = latestTx.amount;
+          order.total = latestTx.amount;
+        }
+      }
+    }
+
     // Urutkan daftar lunas berdasarkan No Urut (payment sequence)
     const sortedLunas = Object.values(lunasOrdersMap).sort((a: any, b: any) => {
       const seqA = a.noUrut ?? 999999;
@@ -439,6 +455,37 @@ paymentsRouter.post("/validate", async (c) => {
             paymentVerifiedAt: new Date(),
           })
           .where(eq(participantCategories.id, pc.id));
+      }
+    }
+
+    // 3b. Cek apakah ada transaksi BUNDLE terkait untuk order ini, penuhi KTA jika ada
+    const targetOrderId = affectedParticipants[0]?.orderId;
+    if (targetOrderId) {
+      const tx = await db.query.paymentTransactions.findFirst({
+        where: eq(paymentTransactions.orderId, targetOrderId),
+        orderBy: [desc(paymentTransactions.createdAt)]
+      });
+      
+      if (tx && tx.status === "WAITING_PAYMENT" && tx.transactionType.startsWith("BUNDLE")) {
+         const existingPayload = (tx.webhookPayload as any) || {};
+         const bundleKtaMemberIds: string[] = Array.isArray(existingPayload?.bundleKtaMemberIds) && existingPayload.bundleKtaMemberIds.length > 0
+            ? existingPayload.bundleKtaMemberIds
+            : (tx.ktaMemberId ? [tx.ktaMemberId] : []);
+            
+         for (const mId of bundleKtaMemberIds) {
+           await fulfillKtaPayment(mId, {
+             paymentChannel: "MANUAL_VALIDATION",
+             transactionType: tx.transactionType,
+             amount: tx.amount,
+             orderId: targetOrderId
+           });
+         }
+         
+         await db.update(paymentTransactions).set({ 
+           status: "SUCCESS", 
+           paidAt: new Date(),
+           paymentChannel: "MANUAL_VALIDATION"
+         }).where(eq(paymentTransactions.id, tx.id));
       }
     }
 
