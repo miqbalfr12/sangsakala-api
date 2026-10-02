@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.81.0] - 2026-10-02
+### Changed
+- feat: add fespati_clubs management, kta registration guard, and admin routes
+
 ## [2.80.3] - 2026-10-02
 ### Changed
 - fix(payments): pass actual payload amount to fulfiller to ensure strict underpayment guard
