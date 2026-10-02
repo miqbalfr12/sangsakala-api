@@ -1921,6 +1921,39 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       }
 
       if (!memberIdForThisItem) {
+        if (!isRenewal) {
+          const clubToValidate = (item.klub || firstPart.kontingen || firstPart.koordinatorKlub || "").trim();
+          const cleanClubName = clubToValidate.replace(/[\s\-_().]/g, "");
+          if (!cleanClubName || cleanClubName === "test" || cleanClubName === "-") {
+            return c.json({
+              success: false,
+              message: `Pembuatan KTA Baru FESPATI Garut tidak diizinkan untuk atlet ${item.name || firstPart.name}: Asal klub "${clubToValidate || '-'}" berada di luar naungan resmi FESPATI Garut. Layanan KTA FESPATI Garut khusus untuk klub anggota resmi FESPATI Garut.`,
+            }, 400);
+          }
+
+          const allOfficialClubs = await db.query.fespatiClubs.findMany({
+            where: eq(fespatiClubs.status, "ACTIVE"),
+          });
+          const isMatchedClub = allOfficialClubs.some((c) => {
+            const cClean = c.name.trim().toLowerCase().replace(/[\s\-_().]/g, "");
+            const targetClean = clubToValidate.toLowerCase().replace(/[\s\-_().]/g, "");
+            if (cClean === targetClean) return true;
+            const matchParen = c.name.match(/\((.*?)\)/);
+            if (matchParen && matchParen[1]) {
+              const parenClean = matchParen[1].trim().toLowerCase().replace(/[\s\-_().]/g, "");
+              if (parenClean === targetClean) return true;
+            }
+            return false;
+          });
+
+          if (!isMatchedClub) {
+            return c.json({
+              success: false,
+              message: `Pembuatan KTA Baru FESPATI Garut tidak diizinkan untuk atlet ${item.name || firstPart.name}: Asal klub "${clubToValidate}" tidak terdaftar dalam naungan resmi FESPATI Garut. Layanan KTA FESPATI Garut khusus untuk klub anggota resmi FESPATI Garut.`,
+            }, 400);
+          }
+        }
+
         const cleanName = item.name?.trim() || firstPart.name;
         const cleanPhone = item.whatsapp || firstPart.whatsapp || firstPart.koordinatorWhatsapp || "";
 

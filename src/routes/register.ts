@@ -978,10 +978,11 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Koordinator": p.koordinatorName || orderKoordinator,
         "isFreeBypass": isFreeBypass,
         "bundleKta": (() => {
-          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
-          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null;
           const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
-          return Boolean(km || rawNoKta || diff === 125000 || diff === 80000);
+          const isExplicitBundle = diff === 125000 || diff === 80000;
+          const isLinkedToTxBundle = bundleKtaIds.length > 0;
+          return Boolean(isExplicitBundle || isLinkedToTxBundle || rawNoKta);
         })(),
         "bundleType": (() => {
           const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
