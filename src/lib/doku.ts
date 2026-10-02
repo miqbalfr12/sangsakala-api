@@ -34,10 +34,10 @@ export class DokuCheckoutService {
   private notificationPath = "/payments/doku-notify";
 
   constructor() {
-    this.clientId = process.env.DOKU_CLIENT_ID || "BRN-0203-1790727462771";
-    this.secretKey = process.env.DOKU_SECRET_KEY || "SK-vTCr9ImPrgNnfjbn8Ji8";
+    this.clientId = process.env.DOKU_CLIENT_ID || "BRN-0265-1790220955487";
+    this.secretKey = process.env.DOKU_SECRET_KEY || "SK-T7FwklE4L4MFx33Ox8lu";
     this.baseUrl =
-      process.env.DOKU_IS_PRODUCTION === "true"
+      process.env.DOKU_IS_PRODUCTION === "true" || !process.env.DOKU_CLIENT_ID
         ? "https://api.doku.com"
         : "https://api-sandbox.doku.com";
   }
