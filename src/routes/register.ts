@@ -978,24 +978,43 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Koordinator": p.koordinatorName || orderKoordinator,
         "isFreeBypass": isFreeBypass,
         "bundleKta": (() => {
+          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
           const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null;
           const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
           const isExplicitBundle = diff === 125000 || diff === 80000;
-          const isLinkedToTxBundle = bundleKtaIds.length > 0;
-          return Boolean(isExplicitBundle || isLinkedToTxBundle || rawNoKta);
+          const isThisPartInTxBundle = Boolean(km && bundleKtaIds.includes(km.id));
+          return Boolean(isExplicitBundle || isThisPartInTxBundle || (rawNoKta && rawNoKta !== "member-auto"));
         })(),
         "bundleType": (() => {
           const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
-          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null;
           const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
+          const isExplicitBundle = diff === 125000 || diff === 80000;
+          const isThisPartInTxBundle = Boolean(km && bundleKtaIds.includes(km.id));
+          const isThisPartBundle = Boolean(isExplicitBundle || isThisPartInTxBundle || (rawNoKta && rawNoKta !== "member-auto"));
+          if (!isThisPartBundle) return null;
           return (km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000) ? "RENEWAL" : "NEW";
         })(),
         "ktaStatus": (() => {
+          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null;
+          const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
+          const isExplicitBundle = diff === 125000 || diff === 80000;
+          const isThisPartInTxBundle = Boolean(km && bundleKtaIds.includes(km.id));
+          const isThisPartBundle = Boolean(isExplicitBundle || isThisPartInTxBundle || (rawNoKta && rawNoKta !== "member-auto"));
+          if (!isThisPartBundle) return km?.status || null;
           const isOrderTxSuccess = allOrderTxs.some((t) => t.status === "SUCCESS" || t.status === "SETTLED" || t.status === "PAID");
           const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
           return (pAllCatsLunas || isOrderTxSuccess) ? "ACTIVE" : "PENDING_PAYMENT";
         })(),
         "isKtaPaid": (() => {
+          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null;
+          const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
+          const isExplicitBundle = diff === 125000 || diff === 80000;
+          const isThisPartInTxBundle = Boolean(km && bundleKtaIds.includes(km.id));
+          const isThisPartBundle = Boolean(isExplicitBundle || isThisPartInTxBundle || (rawNoKta && rawNoKta !== "member-auto"));
+          if (!isThisPartBundle) return false;
           const isOrderTxSuccess = allOrderTxs.some((t) => t.status === "SUCCESS" || t.status === "SETTLED" || t.status === "PAID");
           const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
           return Boolean(pAllCatsLunas || isOrderTxSuccess);
@@ -1003,19 +1022,23 @@ registerRouter.post("/dashboard-data", async (c) => {
         "ktaNumber": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null),
         "ktaActionLabel": (() => {
           const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
-          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null;
           const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
-          const hasKta = Boolean(km || rawNoKta || diff === 125000 || diff === 80000);
-          if (!hasKta) return null;
+          const isExplicitBundle = diff === 125000 || diff === 80000;
+          const isThisPartInTxBundle = Boolean(km && bundleKtaIds.includes(km.id));
+          const isThisPartBundle = Boolean(isExplicitBundle || isThisPartInTxBundle || (rawNoKta && rawNoKta !== "member-auto"));
+          if (!isThisPartBundle) return null;
           const isRen = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000);
           return isRen ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)";
         })(),
         "ktaFee": (() => {
           const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
-          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null;
           const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
-          const hasKta = Boolean(km || rawNoKta || diff === 125000 || diff === 80000);
-          if (!hasKta) return 0;
+          const isExplicitBundle = diff === 125000 || diff === 80000;
+          const isThisPartInTxBundle = Boolean(km && bundleKtaIds.includes(km.id));
+          const isThisPartBundle = Boolean(isExplicitBundle || isThisPartInTxBundle || (rawNoKta && rawNoKta !== "member-auto"));
+          if (!isThisPartBundle) return 0;
           const isRen = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000);
           return isRen ? 80000 : 125000;
         })(),
@@ -1025,7 +1048,7 @@ registerRouter.post("/dashboard-data", async (c) => {
     const ktaBundlesList = allOrderParts
       .map((p) => {
         const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
-        const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+        const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null;
         const pCats = pCatByPart.get(p.id) || [];
         const catSum = pCats.reduce((acc, pc) => {
           if (pc.isFreePass) return acc;
@@ -1036,8 +1059,10 @@ registerRouter.post("/dashboard-data", async (c) => {
           return acc + (cat?.price ?? nominalPrice);
         }, 0);
         const diff = p.totalPrice ? Math.max(0, p.totalPrice - catSum) : 0;
-        const hasKtaInput = Boolean(km || rawNoKta || diff === 125000 || diff === 80000);
-        if (!hasKtaInput) return null;
+        const isExplicitBundle = diff === 125000 || diff === 80000;
+        const isThisPartInTxBundle = Boolean(km && bundleKtaIds.includes(km.id));
+        const isThisPartBundle = Boolean(isExplicitBundle || isThisPartInTxBundle || (rawNoKta && rawNoKta !== "member-auto"));
+        if (!isThisPartBundle) return null;
 
         const isRenewal = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000);
         const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
