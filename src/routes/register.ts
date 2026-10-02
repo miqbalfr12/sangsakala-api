@@ -302,15 +302,42 @@ registerRouter.post("/update-nisn", async (c) => {
 // ==========================================
 registerRouter.post("/dashboard-data", async (c) => {
   try {
-    const { id } = await c.req.json().catch(() => ({}));
+    const body = await c.req.json().catch(() => ({}));
+    const { id, eventSlug: bodySlug, eventId: bodyEventId } = body;
     if (!id) {
       return c.json({ success: false, message: "ID diperlukan" }, 400);
     }
 
+    // Resolusi Event (Multi-Event Isolation)
+    const reqSlug = bodySlug || c.req.query("event") || c.req.query("eventSlug") || c.req.header("x-event-slug");
+    const reqEventId = bodyEventId || c.req.query("eventId") || c.req.header("x-event-id");
+    const reqHost = c.req.header("x-forwarded-host") || c.req.header("host") || "";
+
+    let eventParam = reqSlug || reqEventId;
+    if (!eventParam && reqHost) {
+      if (reqHost.includes("selekcab") || reqHost.includes("scoring-day")) {
+        eventParam = "scoring-day-selekcab-garut-2026";
+      } else if (reqHost.includes("indonesia-horsebow-competition") || reqHost.includes("ihc")) {
+        eventParam = "indonesia-horsebow-competition-2026";
+      }
+    }
+
+    let targetEvent: any = null;
+    if (eventParam && eventParam !== "ALL") {
+      const isEvUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventParam);
+      targetEvent = await db.query.events.findFirst({
+        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+      });
+    }
+
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-    const whereClause = isUuid
+    const idCondition = isUuid
       ? or(eq(participants.id, id), eq(participants.uniqueId, id), eq(participants.orderId, id))
       : or(eq(participants.uniqueId, id), eq(participants.orderId, id));
+
+    const whereClause = targetEvent
+      ? and(idCondition, eq(participants.eventId, targetEvent.id))
+      : idCondition;
 
     let targetParts = await db.query.participants.findMany({
       where: whereClause,
@@ -327,13 +354,32 @@ registerRouter.post("/dashboard-data", async (c) => {
         ),
       });
       if (pcMatch) {
+        const certWhere = targetEvent
+          ? and(eq(participants.id, pcMatch.participantId), eq(participants.eventId, targetEvent.id))
+          : eq(participants.id, pcMatch.participantId);
         targetParts = await db.query.participants.findMany({
-          where: eq(participants.id, pcMatch.participantId),
+          where: certWhere,
         });
       }
     }
 
     if (targetParts.length === 0) {
+      // Cek apakah ID terdaftar di event lain agar pesan penolakan jelas dan mendidik
+      if (targetEvent) {
+        const otherEventPart = await db.query.participants.findFirst({
+          where: idCondition,
+        });
+        if (otherEventPart && otherEventPart.eventId !== targetEvent.id) {
+          const otherEvent = await db.query.events.findFirst({
+            where: eq(events.id, otherEventPart.eventId),
+          });
+          const otherName = otherEvent?.name || otherEvent?.slug || "event lain";
+          return c.json({
+            success: false,
+            message: `ID "${id}" terdaftar pada event "${otherName}", bukan pada event "${targetEvent.name}". Pastikan Anda mengakses dashboard pada domain/portal event yang sesuai.`,
+          }, 403);
+        }
+      }
       return c.json({ success: false, message: "Data tidak ditemukan." }, 404);
     }
 
@@ -341,22 +387,27 @@ registerRouter.post("/dashboard-data", async (c) => {
     const orderId = targetParts[0].orderId;
     let allOrderParts = targetParts;
     if (orderId) {
+      const orderWhere = targetEvent
+        ? and(eq(participants.orderId, orderId), eq(participants.eventId, targetEvent.id))
+        : eq(participants.orderId, orderId);
       allOrderParts = await db.query.participants.findMany({
-        where: eq(participants.orderId, orderId),
+        where: orderWhere,
       });
     }
 
-    // Ambil info Event dari participant
+    // Ambil info Event dari participant atau targetEvent
     const partEventId = allOrderParts[0]?.eventId;
-    let eventInfo: any = null;
-    if (partEventId) {
+    let eventInfo: any = targetEvent;
+    if (!eventInfo && partEventId) {
       eventInfo = await db.query.events.findFirst({
         where: eq(events.id, partEventId),
       });
     }
 
-    // Ambil seluruh kategori & relasi participantCategories
-    const allCats = await db.query.eventCategories.findMany();
+    // Ambil seluruh kategori & relasi participantCategories (terisolasi per event)
+    const allCats = await db.query.eventCategories.findMany({
+      where: eventInfo ? eq(eventCategories.eventId, eventInfo.id) : undefined,
+    });
     const catMap = new Map<string, typeof allCats[0]>();
     for (const cat of allCats) {
       catMap.set(cat.id, cat);

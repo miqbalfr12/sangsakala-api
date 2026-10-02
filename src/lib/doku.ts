@@ -104,13 +104,9 @@ export class DokuCheckoutService {
       },
       payment: {
         payment_due_date: params.dueDateMinutes ?? 120, // 2 jam default
-        payment_method_types: params.paymentMethodTypes || [
-          "QRIS",
-          "VIRTUAL_ACCOUNT_BCA",
-          "VIRTUAL_ACCOUNT_BANK_MANDIRI",
-          "VIRTUAL_ACCOUNT_BRI",
-          "VIRTUAL_ACCOUNT_BNI",
-        ],
+        ...(params.paymentMethodTypes && params.paymentMethodTypes.length > 0
+          ? { payment_method_types: params.paymentMethodTypes }
+          : {}),
       },
       customer: {
         name: params.customer.name.trim(),

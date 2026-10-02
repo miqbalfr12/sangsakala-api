@@ -234,8 +234,22 @@ inputRouter.get("/search-participants", async (c) => {
       return c.json({ success: true, data: [] });
     }
 
+    const eventParam = c.req.query("event") || c.req.query("eventSlug") || c.req.header("x-event-slug");
+    let targetEvent: any = null;
+    if (eventParam && eventParam !== "ALL") {
+      const isEvUuid = isUUID(eventParam);
+      targetEvent = await db.query.events.findFirst({
+        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+      });
+    }
+
+    const searchCondition = or(ilike(participants.name, `%${q}%`), ilike(participants.uniqueId, `%${q}%`));
+    const whereClause = targetEvent
+      ? and(searchCondition, eq(participants.eventId, targetEvent.id))
+      : searchCondition;
+
     const matchedParts = await db.query.participants.findMany({
-      where: or(ilike(participants.name, `%${q}%`), ilike(participants.uniqueId, `%${q}%`)),
+      where: whereClause,
       limit: 15,
     });
 
