@@ -1,4 +1,4 @@
-﻿import { Hono } from "hono";
+import { Hono } from "hono";
 import { requireAuth } from "../middleware/jwt";
 
 import { statsRouter } from "./admin/stats";
@@ -12,6 +12,7 @@ import { shootoffRouter } from "./admin/shootoff";
 import { gbtEliminasiRouter } from "./admin/gbt-eliminasi";
 import { gbtAduanRouter } from "./admin/gbt-aduan";
 import { broadcastRouter } from "./admin/broadcast";
+import { clubsAdminRouter } from "./admin/clubs";
 
 export const adminRouter = new Hono();
 
@@ -30,3 +31,4 @@ adminRouter.route("/", shootoffRouter);
 adminRouter.route("/", gbtEliminasiRouter);
 adminRouter.route("/", gbtAduanRouter);
 adminRouter.route("/", broadcastRouter);
+adminRouter.route("/", clubsAdminRouter);

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { db } from "../db";
-import { ktaMembers, paymentTransactions, activityLogs } from "../db/schema";
+import { ktaMembers, paymentTransactions, activityLogs, fespatiClubs } from "../db/schema";
 import { eq, desc, ilike, or, and, sql } from "drizzle-orm";
 import { requireAuth, requireRole } from "../middleware/jwt";
 import type { UserTokenPayload } from "../lib/jwt";
@@ -169,6 +169,23 @@ ktaRouter.get("/search", async (c) => {
 });
 
 // ==========================================
+// X. GET /kta/clubs (Public) - Daftar Master Klub
+// ==========================================
+ktaRouter.get("/clubs", async (c) => {
+  try {
+    const clubs = await db.query.fespatiClubs.findMany({
+      orderBy: (clubs, { asc }) => [asc(clubs.name)],
+    });
+    return c.json({
+      success: true,
+      data: clubs,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
 // 3. PUBLIC: Pendaftaran KTA Baru (Self-Service)
 // ==========================================
 ktaRouter.post("/register", async (c) => {
@@ -181,6 +198,7 @@ ktaRouter.post("/register", async (c) => {
       birthDate,
       gender,
       fotoUrl,
+      clubId,
       kontingen,
       provinsi,
       kabupatenKota,
@@ -191,6 +209,33 @@ ktaRouter.post("/register", async (c) => {
 
     if (!name || name.trim().length < 2) {
       return c.json({ success: false, message: "Nama lengkap wajib diisi minimal 2 karakter." }, 400);
+    }
+
+    // --- Validasi Klub ---
+    const cleanKontingen = (kontingen || "").trim();
+    let validatedClubId = clubId || null;
+
+    if (validatedClubId) {
+      const club = await db.query.fespatiClubs.findFirst({
+        where: eq(fespatiClubs.id, validatedClubId)
+      });
+      if (!club) {
+        return c.json({ success: false, message: "Klub yang dipilih tidak valid." }, 400);
+      }
+      if (club.status !== "ACTIVE") {
+        return c.json({ success: false, message: `Klub ${club.name} berstatus TIDAK AKTIF. Silakan perpanjang SK Klub Anda terlebih dahulu.` }, 400);
+      }
+    } else if (cleanKontingen) {
+      // Cegah bypass dengan mengetik manual nama klub yang ada di sistem
+      const existingClub = await db.query.fespatiClubs.findFirst({
+        where: ilike(fespatiClubs.name, cleanKontingen)
+      });
+      if (existingClub) {
+        if (existingClub.status !== "ACTIVE") {
+          return c.json({ success: false, message: `Klub ${existingClub.name} berstatus TIDAK AKTIF. Silakan perpanjang SK Klub Anda terlebih dahulu.` }, 400);
+        }
+        validatedClubId = existingClub.id; // Kaitkan otomatis jika cocok
+      }
     }
 
     const cleanWhatsapp = (whatsapp || "").replace(/[^0-9]/g, "");
@@ -204,7 +249,8 @@ ktaRouter.post("/register", async (c) => {
         birthDate: birthDate || null,
         gender: gender || null,
         fotoUrl: fotoUrl || null,
-        kontingen: (kontingen || "").trim() || null,
+        clubId: validatedClubId,
+        kontingen: cleanKontingen || null,
         provinsi: provinsi || "Jawa Barat",
         kabupatenKota: kabupatenKota || "Garut",
         alamat: (alamat || "").trim() || null,
@@ -246,6 +292,23 @@ ktaRouter.post("/renew", async (c) => {
 
     if (!member) {
       return c.json({ success: false, message: "Nomor KTA tidak ditemukan." }, 404);
+    }
+
+    // Cek status klub saat perpanjangan (jika tergabung dalam klub garut)
+    if (member.clubId) {
+      const club = await db.query.fespatiClubs.findFirst({
+        where: eq(fespatiClubs.id, member.clubId)
+      });
+      if (club && club.status !== "ACTIVE") {
+        return c.json({ success: false, message: `Klub ${club.name} berstatus TIDAK AKTIF. Silakan hubungi pengurus klub Anda untuk memperpanjang SK terlebih dahulu.` }, 400);
+      }
+    } else if (member.kontingen) {
+      const existingClub = await db.query.fespatiClubs.findFirst({
+        where: ilike(fespatiClubs.name, member.kontingen)
+      });
+      if (existingClub && existingClub.status !== "ACTIVE") {
+        return c.json({ success: false, message: `Klub ${existingClub.name} berstatus TIDAK AKTIF. Silakan hubungi pengurus klub Anda untuk memperpanjang SK terlebih dahulu.` }, 400);
+      }
     }
 
     // Update kontak jika ada

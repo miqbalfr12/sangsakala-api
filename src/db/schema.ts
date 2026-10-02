@@ -402,7 +402,8 @@ export const ktaMembers = pgTable("kta_members", {
   fotoUrl: text("foto_url"),
 
   // Afiliasi
-  kontingen: text("kontingen"), // Klub / Kontingen
+  clubId: uuid("club_id"), // Referensi ke tabel fespati_clubs (opsional untuk mandiri/luar)
+  kontingen: text("kontingen"), // Klub / Kontingen (Teks bebas sebagai fallback/display)
   provinsi: text("provinsi"),
   kabupatenKota: text("kabupaten_kota"),
   alamat: text("alamat"),
@@ -469,6 +470,18 @@ export const paymentTransactions = pgTable("payment_transactions", {
 
   // Timestamps
   paidAt: timestamp("paid_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 16. Tabel Master Klub FESPATI Garut
+// ==========================================
+export const fespatiClubs = pgTable("fespati_clubs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull().unique(), // Contoh: SCOUT ARCHERY COMMUNITY
+  status: text("status").notNull().default("ACTIVE"), // ACTIVE | INACTIVE
+  skNumber: text("sk_number"), // Nomor SK pengesahan
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
