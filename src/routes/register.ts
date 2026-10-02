@@ -480,20 +480,40 @@ registerRouter.post("/dashboard-data", async (c) => {
     const isFreeBypass = rawFreeBypass && !hasUnpaidNonFree;
 
     const targetOrderId = allOrderParts[0]?.orderId || id;
-    const latestTx = await db.query.paymentTransactions.findFirst({
+    const allOrderTxs = await db.query.paymentTransactions.findMany({
       where: eq(paymentTransactions.orderId, targetOrderId),
       orderBy: [desc(paymentTransactions.createdAt)],
     });
+    const latestTx = allOrderTxs[0] || null;
 
-    const bundleKtaIds: string[] = Array.isArray((latestTx?.webhookPayload as any)?.bundleKtaMemberIds)
-      ? (latestTx?.webhookPayload as any).bundleKtaMemberIds
-      : (latestTx?.ktaMemberId ? [latestTx.ktaMemberId] : []);
+    const bundleKtaIds = Array.from(new Set(
+      allOrderTxs.flatMap((tx) => {
+        const ids: string[] = [];
+        if (tx.ktaMemberId) ids.push(tx.ktaMemberId);
+        const payloadIds = (tx.webhookPayload as any)?.bundleKtaMemberIds;
+        if (Array.isArray(payloadIds)) ids.push(...payloadIds);
+        return ids;
+      })
+    ));
 
     let relatedKtaMembers: any[] = [];
     if (bundleKtaIds.length > 0) {
       relatedKtaMembers = await db.query.ktaMembers.findMany({
         where: inArray(ktaMembers.id, bundleKtaIds),
       });
+    }
+
+    // Juga ambil KTA member berdasarkan nama peserta di order
+    const partNames = allOrderParts.map((p) => p.name.trim()).filter(Boolean);
+    if (partNames.length > 0) {
+      const extraKm = await db.query.ktaMembers.findMany({
+        where: inArray(ktaMembers.name, partNames),
+      });
+      for (const ek of extraKm) {
+        if (!relatedKtaMembers.some((r) => r.id === ek.id)) {
+          relatedKtaMembers.push(ek);
+        }
+      }
     }
 
     const ktaMemberByName = new Map<string, typeof relatedKtaMembers[0]>();
@@ -539,8 +559,11 @@ registerRouter.post("/dashboard-data", async (c) => {
         // Tambahkan biaya KTA bundling per peserta jika ada
         const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
         const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
-        const hasKtaInput = Boolean(km || rawNoKta);
-        const isRenewal = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto"));
+        const priceDiff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
+        const hasKtaFromPrice = priceDiff === 125000 || priceDiff === 80000;
+
+        const hasKtaInput = Boolean(km || rawNoKta || hasKtaFromPrice);
+        const isRenewal = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || priceDiff === 80000);
         const ktaFee = hasKtaInput ? (isRenewal ? 80000 : 125000) : 0;
 
         if (ktaFee > 0) {
@@ -953,17 +976,43 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Kehadiran": primaryPCat?.hadir ? "Hadir" : "Belum",
         "Koordinator": p.koordinatorName || orderKoordinator,
         "isFreeBypass": isFreeBypass,
-        "bundleKta": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0")),
-        "bundleType": (ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto")) ? "RENEWAL" : "NEW",
-        "ktaStatus": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? "ACTIVE" : null),
+        "bundleKta": (() => {
+          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+          const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
+          return Boolean(km || rawNoKta || diff === 125000 || diff === 80000);
+        })(),
+        "bundleType": (() => {
+          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+          const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
+          return (km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000) ? "RENEWAL" : "NEW";
+        })(),
+        "ktaStatus": (() => {
+          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+          const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
+          return km?.status || (pAllCatsLunas ? "ACTIVE" : "PENDING_PAYMENT");
+        })(),
         "isKtaPaid": Boolean((pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS")) || ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status === "DALAM_PENGAJUAN" || ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status === "ACTIVE"),
         "ktaNumber": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null),
-        "ktaActionLabel": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0"))
-          ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto")) ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)")
-          : null,
-        "ktaFee": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0"))
-          ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto")) ? 80000 : 125000)
-          : 0,
+        "ktaActionLabel": (() => {
+          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+          const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
+          const hasKta = Boolean(km || rawNoKta || diff === 125000 || diff === 80000);
+          if (!hasKta) return null;
+          const isRen = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000);
+          return isRen ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)";
+        })(),
+        "ktaFee": (() => {
+          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+          const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+          const diff = p.totalPrice ? Math.max(0, p.totalPrice - partPrice) : 0;
+          const hasKta = Boolean(km || rawNoKta || diff === 125000 || diff === 80000);
+          if (!hasKta) return 0;
+          const isRen = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000);
+          return isRen ? 80000 : 125000;
+        })(),
       };
     });
 
@@ -971,17 +1020,27 @@ registerRouter.post("/dashboard-data", async (c) => {
       .map((p) => {
         const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
         const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
-        const hasKtaInput = Boolean(km || rawNoKta);
-        if (!hasKtaInput) return null;
-        const isRenewal = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto"));
         const pCats = pCatByPart.get(p.id) || [];
+        const catSum = pCats.reduce((acc, pc) => {
+          if (pc.isFreePass) return acc;
+          const cat = catMap.get(pc.categoryId);
+          const slug = cat?.slug?.toLowerCase() || "";
+          const isOfficial = cat?.isOfficial || slug.includes("official") || slug.includes("pendamping");
+          const nominalPrice = isOfficial ? 65000 : slug.includes("demo") ? 10000 : 185000;
+          return acc + (cat?.price ?? nominalPrice);
+        }, 0);
+        const diff = p.totalPrice ? Math.max(0, p.totalPrice - catSum) : 0;
+        const hasKtaInput = Boolean(km || rawNoKta || diff === 125000 || diff === 80000);
+        if (!hasKtaInput) return null;
+
+        const isRenewal = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000);
         const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
         const isPaid = pAllCatsLunas || km?.status === "DALAM_PENGAJUAN" || km?.status === "ACTIVE";
         return {
           participantId: p.uniqueId,
           name: p.name,
           bundleType: isRenewal ? "RENEWAL" : "NEW",
-          ktaStatus: km?.status || "ACTIVE",
+          ktaStatus: km?.status || (isPaid ? "ACTIVE" : "PENDING_PAYMENT"),
           isPaid,
           ktaNumber: km?.ktaNumber || (rawNoKta !== "member-auto" ? rawNoKta : null),
           actionLabel: isRenewal ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)",
