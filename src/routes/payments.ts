@@ -336,7 +336,7 @@ paymentsRouter.get("/pending", async (c) => {
     }
 
     // Sinkronisasi dengan paymentTransactions jika ada BUNDLE KTA
-    for (const mapObj of [belumBayarMap, pendingOrdersMap, ditolakMap]) {
+    for (const mapObj of [lunasOrdersMap, belumBayarMap, pendingOrdersMap, ditolakMap]) {
       for (const key of Object.keys(mapObj)) {
         const order = mapObj[key];
         const latestTx = await db.query.paymentTransactions.findFirst({
@@ -344,9 +344,17 @@ paymentsRouter.get("/pending", async (c) => {
           orderBy: [desc(paymentTransactions.createdAt)],
         });
         if (latestTx && latestTx.amount > order.totalTagihan) {
+          const selisih = latestTx.amount - order.totalTagihan;
           order.totalTagihan = latestTx.amount;
           order.totalBelumBayar = latestTx.amount;
           order.total = latestTx.amount;
+          
+          if (latestTx.transactionType.startsWith("BUNDLE")) {
+             order.ktaBundleInfo = {
+                type: latestTx.transactionType === "BUNDLE_RENEWAL" ? "Perpanjangan KTA" : "Pembuatan KTA Baru",
+                fee: selisih
+             };
+          }
         }
       }
     }
