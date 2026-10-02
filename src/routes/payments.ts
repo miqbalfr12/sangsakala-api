@@ -11,6 +11,7 @@ import {
   activityLogs,
   ktaMembers,
   paymentTransactions,
+  fespatiClubs,
 } from "../db/schema";
 import { autoPackCategoryGBT } from "../lib/gbt";
 import { saveBase64File } from "../lib/storage";
