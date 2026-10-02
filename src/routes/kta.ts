@@ -4,6 +4,7 @@ import { ktaMembers, paymentTransactions, activityLogs, fespatiClubs } from "../
 import { eq, desc, ilike, or, and, sql } from "drizzle-orm";
 import { requireAuth, requireRole } from "../middleware/jwt";
 import type { UserTokenPayload } from "../lib/jwt";
+import { sendWhatsAppMessage } from "../utils/whatsapp";
 
 export const ktaRouter = new Hono();
 
