@@ -1675,6 +1675,46 @@ paymentsRouter.post("/checkout", async (c) => {
       }
     }
 
+    // Rekonsiliasi Line Items agar persis sama dengan payableAmount (menampilkan item KTA / Layanan)
+    const currentLineSum = lineItems.reduce((acc, it) => acc + it.price * it.quantity, 0);
+
+    if (currentLineSum < payableAmount) {
+      const diff = payableAmount - currentLineSum;
+      let ktaLabel = "Biaya Layanan KTA FESPATI";
+      if (diff === 125000) {
+        ktaLabel = "Pembuatan KTA Baru FESPATI";
+      } else if (diff === 80000) {
+        ktaLabel = "Perpanjangan KTA FESPATI";
+      } else if (diff % 125000 === 0) {
+        ktaLabel = `Pembuatan KTA Baru (${diff / 125000} Peserta)`;
+      } else if (diff % 80000 === 0) {
+        ktaLabel = `Perpanjangan KTA (${diff / 80000} Peserta)`;
+      } else if (diff % 205000 === 0) {
+        ktaLabel = "Pembuatan & Perpanjangan KTA FESPATI";
+      }
+
+      lineItems.push({
+        name: `${firstPart.name} - ${ktaLabel}`.slice(0, 50),
+        price: diff,
+        quantity: 1,
+      });
+    } else if (currentLineSum > payableAmount) {
+      // Jika terjadi anomali (misal diskon atau kategori melebihi tagihan payableAmount),
+      // jadikan 1 item tunggal agar DOKU tetap merender rincian pesanan dan tidak menolak karena selisih.
+      lineItems.length = 0;
+      lineItems.push({
+        name: `Pendaftaran ${firstPart.name} - ${orderId}`.slice(0, 50),
+        price: payableAmount,
+        quantity: 1,
+      });
+    } else if (lineItems.length === 0 && payableAmount > 0) {
+      lineItems.push({
+        name: `Pendaftaran ${firstPart.name} - ${orderId}`.slice(0, 50),
+        price: payableAmount,
+        quantity: 1,
+      });
+    }
+
     const dokuResult = await dokuService.createCheckoutSession({
       invoiceNumber,
       amount: payableAmount,
@@ -2031,6 +2071,30 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       lineItems.push({
         name: `${pName} - ${ktaLabel}`.slice(0, 50),
         price: itemFee,
+        quantity: 1,
+      });
+    }
+
+    // Rekonsiliasi Line Items pada Bundle Checkout
+    const currentBundleSum = lineItems.reduce((acc, it) => acc + it.price * it.quantity, 0);
+    if (currentBundleSum < totalBundleAmount) {
+      const diff = totalBundleAmount - currentBundleSum;
+      lineItems.push({
+        name: `${firstPart.name} - Biaya Tambahan`.slice(0, 50),
+        price: diff,
+        quantity: 1,
+      });
+    } else if (currentBundleSum > totalBundleAmount && lineItems.length > 0) {
+      lineItems.length = 0;
+      lineItems.push({
+        name: `Bundling Event & KTA - ${orderId}`.slice(0, 50),
+        price: totalBundleAmount,
+        quantity: 1,
+      });
+    } else if (lineItems.length === 0 && totalBundleAmount > 0) {
+      lineItems.push({
+        name: `Bundling Event & KTA - ${orderId}`.slice(0, 50),
+        price: totalBundleAmount,
         quantity: 1,
       });
     }
