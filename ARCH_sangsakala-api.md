@@ -76,7 +76,13 @@ sangsakala-api/
 │   │
 │   ├── routes/                 # [HTTP HANDLERS] Route per domain bisnis
 │   │   ├── auth.ts             # POST /auth/login, /verify-pin, /refresh, /logout, /me
-│   │   ├── register.ts         # POST /register (pendaftaran atlet publik)
+│   │   ├── register.ts         # Router aggregator untuk sub-modul register/ (proxy export)
+│   │   ├── register/
+│   │   │   ├── index.ts        # Mount submitRouter + profileRouter + dashboardRouter + officialRouter
+│   │   │   ├── submit.ts       # POST /register (pendaftaran peserta tunggal & kolektif)
+│   │   │   ├── profile.ts      # POST /register/update-wilayah & POST /register/update-nisn
+│   │   │   ├── dashboard.ts    # POST /register/dashboard-data (data e-ticket, payment & GBT)
+│   │   │   └── official.ts     # POST /register/upload-foto-official (foto pass official)
 │   │   ├── payments.ts         # GET /payments/pending, POST /payments/verify (+ WA trigger)
 │   │   ├── absen.ts            # POST /absen/scan (scan QR kehadiran atlet)
 │   │   ├── queue.ts            # POST /queue/upload (upload foto scorecard), GET /queue
