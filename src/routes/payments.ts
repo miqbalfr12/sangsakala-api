@@ -2212,13 +2212,16 @@ paymentsRouter.post("/doku-notify", async (c) => {
 
     // 6. Jalankan pemenuhan bisnis jika status SUCCESS
     if (isSuccess) {
+      // Ambil nominal yang benar-benar di-report oleh DOKU (fallback ke tx.amount jika tidak ada)
+      const actualPaidAmount = payload.order?.amount ? Number(payload.order.amount) : tx.amount;
+
       if (tx.transactionType === "EVENT_REGISTRATION" && tx.orderId) {
-        await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel, amount: tx.amount });
+        await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel, amount: actualPaidAmount });
       } else if ((tx.transactionType === "KTA_ACTIVATION" || tx.transactionType === "KTA_RENEWAL") && tx.ktaMemberId) {
         await fulfillKtaPayment(tx.ktaMemberId, {
           paymentChannel,
           transactionType: tx.transactionType,
-          amount: tx.amount,
+          amount: actualPaidAmount,
           orderId: tx.orderId || undefined,
         });
       } else if (
@@ -2226,7 +2229,7 @@ paymentsRouter.post("/doku-notify", async (c) => {
         tx.transactionType === "BUNDLE_NEW" ||
         tx.transactionType === "BUNDLE_RENEWAL"
       ) {
-        if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel, amount: tx.amount });
+        if (tx.orderId) await fulfillEventRegistrationPayment(tx.orderId, { paymentChannel, amount: actualPaidAmount });
         
         for (const mId of bundleKtaMemberIds) {
           const member = await db.query.ktaMembers.findFirst({
