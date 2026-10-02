@@ -568,7 +568,8 @@ registerRouter.post("/dashboard-data", async (c) => {
 
         if (ktaFee > 0) {
           partPrice += ktaFee;
-          const isKtaPaid = pAllCatsLunas || km?.status === "DALAM_PENGAJUAN" || km?.status === "ACTIVE";
+          const isOrderTxSuccess = allOrderTxs.some((t) => t.status === "SUCCESS" || t.status === "SETTLED" || t.status === "PAID");
+          const isKtaPaid = pAllCatsLunas || isOrderTxSuccess;
           if (isKtaPaid) {
             partPaid += ktaFee;
             totalLunas += ktaFee;
@@ -989,11 +990,15 @@ registerRouter.post("/dashboard-data", async (c) => {
           return (km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000) ? "RENEWAL" : "NEW";
         })(),
         "ktaStatus": (() => {
-          const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
+          const isOrderTxSuccess = allOrderTxs.some((t) => t.status === "SUCCESS" || t.status === "SETTLED" || t.status === "PAID");
           const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
-          return km?.status || (pAllCatsLunas ? "ACTIVE" : "PENDING_PAYMENT");
+          return (pAllCatsLunas || isOrderTxSuccess) ? "ACTIVE" : "PENDING_PAYMENT";
         })(),
-        "isKtaPaid": Boolean((pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS")) || ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status === "DALAM_PENGAJUAN" || ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status === "ACTIVE"),
+        "isKtaPaid": (() => {
+          const isOrderTxSuccess = allOrderTxs.some((t) => t.status === "SUCCESS" || t.status === "SETTLED" || t.status === "PAID");
+          const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
+          return Boolean(pAllCatsLunas || isOrderTxSuccess);
+        })(),
         "ktaNumber": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null),
         "ktaActionLabel": (() => {
           const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
@@ -1035,12 +1040,13 @@ registerRouter.post("/dashboard-data", async (c) => {
 
         const isRenewal = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto") || diff === 80000);
         const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
-        const isPaid = pAllCatsLunas || km?.status === "DALAM_PENGAJUAN" || km?.status === "ACTIVE";
+        const isOrderTxSuccess = allOrderTxs.some((t) => t.status === "SUCCESS" || t.status === "SETTLED" || t.status === "PAID");
+        const isPaid = pAllCatsLunas || isOrderTxSuccess;
         return {
           participantId: p.uniqueId,
           name: p.name,
           bundleType: isRenewal ? "RENEWAL" : "NEW",
-          ktaStatus: km?.status || (isPaid ? "ACTIVE" : "PENDING_PAYMENT"),
+          ktaStatus: isPaid ? "ACTIVE" : "PENDING_PAYMENT",
           isPaid,
           ktaNumber: km?.ktaNumber || (rawNoKta !== "member-auto" ? rawNoKta : null),
           actionLabel: isRenewal ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)",
