@@ -438,22 +438,11 @@ registerRouter.post("/dashboard-data", async (c) => {
       ? (latestTx?.webhookPayload as any).bundleKtaMemberIds
       : (latestTx?.ktaMemberId ? [latestTx.ktaMemberId] : []);
 
-    const orderPartNames = allOrderParts.map((p) => (p.name || "").trim().toLowerCase());
     let relatedKtaMembers: any[] = [];
     if (bundleKtaIds.length > 0) {
       relatedKtaMembers = await db.query.ktaMembers.findMany({
         where: inArray(ktaMembers.id, bundleKtaIds),
       });
-    }
-    if (orderPartNames.length > 0) {
-      const byNames = await db.query.ktaMembers.findMany();
-      for (const km of byNames) {
-        if (orderPartNames.includes((km.name || "").trim().toLowerCase())) {
-          if (!relatedKtaMembers.some((r) => r.id === km.id)) {
-            relatedKtaMembers.push(km);
-          }
-        }
-      }
     }
 
     const ktaMemberByName = new Map<string, typeof relatedKtaMembers[0]>();
@@ -498,8 +487,9 @@ registerRouter.post("/dashboard-data", async (c) => {
 
         // Tambahkan biaya KTA bundling per peserta jika ada
         const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
-        const hasKtaInput = Boolean(km || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
-        const isRenewal = Boolean(km?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
+        const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+        const hasKtaInput = Boolean(km || rawNoKta);
+        const isRenewal = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto"));
         const ktaFee = hasKtaInput ? (isRenewal ? 80000 : 125000) : 0;
 
         if (ktaFee > 0) {
@@ -912,16 +902,16 @@ registerRouter.post("/dashboard-data", async (c) => {
         "Kehadiran": primaryPCat?.hadir ? "Hadir" : "Belum",
         "Koordinator": p.koordinatorName || orderKoordinator,
         "isFreeBypass": isFreeBypass,
-        "bundleKta": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--")),
-        "bundleType": (ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--")) ? "RENEWAL" : "NEW",
-        "ktaStatus": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status || (p.noKta && p.noKta !== "-" ? "ACTIVE" : null),
+        "bundleKta": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0")),
+        "bundleType": (ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto")) ? "RENEWAL" : "NEW",
+        "ktaStatus": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? "ACTIVE" : null),
         "isKtaPaid": Boolean((pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS")) || ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status === "DALAM_PENGAJUAN" || ktaMemberByName.get((p.name || "").trim().toLowerCase())?.status === "ACTIVE"),
-        "ktaNumber": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || p.noKta || null,
-        "ktaActionLabel": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--"))
-          ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--")) ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)")
+        "ktaNumber": ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto" ? p.noKta : null),
+        "ktaActionLabel": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0"))
+          ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto")) ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)")
           : null,
-        "ktaFee": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--"))
-          ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--")) ? 80000 : 125000)
+        "ktaFee": Boolean(ktaMemberByName.get((p.name || "").trim().toLowerCase()) || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0"))
+          ? ((ktaMemberByName.get((p.name || "").trim().toLowerCase())?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" && p.noKta !== "member-auto")) ? 80000 : 125000)
           : 0,
       };
     });
@@ -929,9 +919,10 @@ registerRouter.post("/dashboard-data", async (c) => {
     const ktaBundlesList = allOrderParts
       .map((p) => {
         const km = ktaMemberByName.get((p.name || "").trim().toLowerCase());
-        const hasKtaInput = Boolean(km || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
+        const rawNoKta = p.noKta && p.noKta !== "-" && p.noKta !== "--" && p.noKta !== "0" ? p.noKta : null;
+        const hasKtaInput = Boolean(km || rawNoKta);
         if (!hasKtaInput) return null;
-        const isRenewal = Boolean(km?.ktaNumber || (p.noKta && p.noKta !== "-" && p.noKta !== "--"));
+        const isRenewal = Boolean(km?.ktaNumber || (rawNoKta && rawNoKta !== "member-auto"));
         const pCats = pCatByPart.get(p.id) || [];
         const pAllCatsLunas = pCats.length > 0 && pCats.every((pc) => pc.isFreePass || pc.paymentStatus === "LUNAS");
         const isPaid = pAllCatsLunas || km?.status === "DALAM_PENGAJUAN" || km?.status === "ACTIVE";
@@ -941,7 +932,7 @@ registerRouter.post("/dashboard-data", async (c) => {
           bundleType: isRenewal ? "RENEWAL" : "NEW",
           ktaStatus: km?.status || "ACTIVE",
           isPaid,
-          ktaNumber: km?.ktaNumber || p.noKta || null,
+          ktaNumber: km?.ktaNumber || (rawNoKta !== "member-auto" ? rawNoKta : null),
           actionLabel: isRenewal ? "Perpanjangan KTA (+ Rp 80.000)" : "Pembuatan KTA Baru (+ Rp 125.000)",
           fee: isRenewal ? 80000 : 125000,
         };

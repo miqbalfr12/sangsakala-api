@@ -1893,20 +1893,8 @@ paymentsRouter.post("/bundle-checkout", async (c) => {
       }
     }
 
-    let baseEventPrice = 0;
-    if (eventAmount !== undefined && eventAmount !== null && Number(eventAmount) >= 0) {
-      baseEventPrice = Number(eventAmount);
-    } else if (body.amount && Number(body.amount) > 0) {
-      // Jika amount (total tagihan) dikirim dari frontend, kurangi bundle fee agar tidak terhitung ganda
-      if (Number(body.amount) >= totalBundleFee) {
-        baseEventPrice = Number(body.amount) - totalBundleFee;
-      } else {
-        baseEventPrice = calculatedUnpaidEventPrice;
-      }
-    } else {
-      baseEventPrice = calculatedUnpaidEventPrice;
-    }
-
+    let baseEventPrice = calculatedUnpaidEventPrice;
+    
     const totalBundleAmount = baseEventPrice + totalBundleFee;
     const txType = (hasAnyNew && hasAnyRenewal) ? "BUNDLE" : hasAnyRenewal ? "BUNDLE_RENEWAL" : "BUNDLE_NEW";
 
