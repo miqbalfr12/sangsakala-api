@@ -83,7 +83,14 @@ sangsakala-api/
 │   │   │   ├── profile.ts      # POST /register/update-wilayah & POST /register/update-nisn
 │   │   │   ├── dashboard.ts    # POST /register/dashboard-data (data e-ticket, payment & GBT)
 │   │   │   └── official.ts     # POST /register/upload-foto-official (foto pass official)
-│   │   ├── payments.ts         # GET /payments/pending, POST /payments/verify (+ WA trigger)
+│   │   ├── payments.ts         # Router proxy (2 baris) → sub-modul payments/
+│   │   ├── payments/           # [MODULAR] Router pembayaran — dipecah dari monolith 2543 baris
+│   │   │   ├── index.ts        # Mount admin + checkout + webhook router; re-export fulfillment
+│   │   │   ├── admin.ts        # GET /payments/pending, POST /validate /reject /upload-bukti /free-bypass
+│   │   │   ├── checkout.ts     # POST /payments/checkout /kta-checkout /bundle-checkout (DOKU session)
+│   │   │   ├── webhook.ts      # GET|POST /payments/doku-notify, GET /payments/check-doku/:invoiceNumber
+│   │   │   └── fulfillment.ts  # fulfillEventRegistrationPayment() + fulfillKtaPayment() + parseSafeDate()
+
 │   │   ├── absen.ts            # POST /absen/scan (scan QR kehadiran atlet)
 │   │   ├── queue.ts            # POST /queue/upload (upload foto scorecard), GET /queue
 │   │   ├── scores.ts           # Router aggregator untuk sub-modul scores/
