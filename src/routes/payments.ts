@@ -990,13 +990,12 @@ export async function fulfillEventRegistrationPayment(
       where: inArray(ktaMembers.id, bundleKtaMemberIds),
     });
   }
-  const partNames = affectedParticipants.map((p) => (p.name || "").trim().toLowerCase());
-  if (relatedKtaMembers.length === 0 && partNames.length > 0) {
-    const allMembers = await db.query.ktaMembers.findMany();
-    relatedKtaMembers = allMembers.filter((m) =>
-      partNames.includes((m.name || "").trim().toLowerCase())
-    );
-  }
+  // [FIX A] Fallback pencarian KTA by nama global dihilangkan dari guard nominal pembayaran.
+  // Kalkulasi KTA hanya didasarkan pada bundleKtaMemberIds yang terdaftar secara eksplisit
+  // di paymentTransactions (webhookPayload.bundleKtaMemberIds atau ktaMemberId).
+  // Pencarian nama global berisiko false-positive: homonim, anggota dengan nama sama di
+  // tabel kta_members yang berasal dari order/event berbeda akan salah masuk ke kalkulasi
+  // outstanding dan memblokir pelunasan otomatis peserta yang bayar nominal yang benar.
 
   if (paidAmount != null && Number.isFinite(paidAmount)) {
     const allCatsForGuard = await db.query.eventCategories.findMany();
@@ -1032,8 +1031,10 @@ export async function fulfillEventRegistrationPayment(
 
     // Tambahkan harga KTA bundling ke outstanding (Sisa Tagihan Seharusnya)
     for (const km of relatedKtaMembers) {
-      // Jika KTA belum dilunaskan (masih TERDAFTAR atau EXPIRED), ikut ditagihkan
-      if (km.status !== "DALAM_PENGAJUAN" && km.status !== "AKTIF") {
+      // [FIX B] Tambahkan "ACTIVE" (string DB) ke whitelist bersama "AKTIF" (legacy).
+      // Sebelumnya hanya "AKTIF" yang dikecualikan, padahal DB menyimpan "ACTIVE" (Inggris),
+      // sehingga KTA yang sudah aktif pun ikut dihitung sebagai biaya tertunggak.
+      if (km.status !== "DALAM_PENGAJUAN" && km.status !== "AKTIF" && km.status !== "ACTIVE") {
         const isRenewal = Boolean(km.ktaNumber && km.ktaNumber !== "-" && km.ktaNumber !== "--");
         const ktaPrice = isRenewal 
           ? parseInt(process.env.KTA_PRICE_RENEWAL || "80000")
