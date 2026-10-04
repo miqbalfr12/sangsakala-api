@@ -184,22 +184,55 @@ queueRouter.post("/upload", async (c) => {
       ? await saveBinaryFile("scorecards", safeFileName, binaryBuffer, data.mimeType)
       : await saveBase64File("scorecards", safeFileName, data.fileBase64!, data.mimeType);
 
-    // Simpan ke Tabel score_queue di PostgreSQL
-    const [queueItem] = await db
-      .insert(scoreQueue)
-      .values({
-        eventId: event.id,
-        participantId: participant.id,
-        participantName: data.namaPeserta,
-        categoryId: category ? category.id : event.id, // Fallback jika kategori belum terdaftar
-        tahapan: data.tahapan,
-        arrowCount: data.arrowCount,
-        localPhotoPath: savedFile.relativeUrl,
-        fileName: savedFile.filePath,
-        runnerName: finalRunnerName,
-        status: "PENDING",
-      })
-      .returning();
+    // 🚀 OPSI A: Cek apakah ada antrean PENDING yang belum dikerjakan untuk peserta & kategori ini
+    const targetCatId = category ? category.id : event.id;
+    const existingPending = await db.query.scoreQueue.findFirst({
+      where: and(
+        eq(scoreQueue.eventId, event.id),
+        eq(scoreQueue.participantId, participant.id),
+        eq(scoreQueue.categoryId, targetCatId),
+        eq(scoreQueue.status, "PENDING")
+      ),
+    });
+
+    let queueItem: any;
+    let isSuperseded = false;
+
+    if (existingPending) {
+      // Perbarui antrean PENDING yang sudah ada dengan foto terbaru (Supersede)
+      const [updated] = await db
+        .update(scoreQueue)
+        .set({
+          localPhotoPath: savedFile.relativeUrl,
+          fileName: savedFile.filePath,
+          runnerName: finalRunnerName,
+          tahapan: data.tahapan,
+          arrowCount: data.arrowCount,
+          createdAt: new Date(), // Perbarui timestamp antrean
+        })
+        .where(eq(scoreQueue.id, existingPending.id))
+        .returning();
+      queueItem = updated;
+      isSuperseded = true;
+    } else {
+      // Simpan item baru ke Tabel score_queue di PostgreSQL
+      const [newItem] = await db
+        .insert(scoreQueue)
+        .values({
+          eventId: event.id,
+          participantId: participant.id,
+          participantName: data.namaPeserta,
+          categoryId: targetCatId,
+          tahapan: data.tahapan,
+          arrowCount: data.arrowCount,
+          localPhotoPath: savedFile.relativeUrl,
+          fileName: savedFile.filePath,
+          runnerName: finalRunnerName,
+          status: "PENDING",
+        })
+        .returning();
+      queueItem = newItem;
+    }
 
     // Beritahu Socket Server untuk pre-warm & refresh cache realtime
     const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
@@ -215,7 +248,7 @@ queueRouter.post("/upload", async (c) => {
     // Audit Log Upload Runner
     const ipAddress = (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "").split(",")[0].trim() || undefined;
     await db.insert(activityLogs).values({
-      action: "runner_upload",
+      action: isSuperseded ? "runner_supersede_photo" : "runner_upload",
       userName: finalRunnerName,
       ipAddress,
       detail: {
@@ -227,15 +260,19 @@ queueRouter.post("/upload", async (c) => {
         runnerRole: authCheck.isRunnerAdmin ? "runner_admin" : (data.runnerRole || "runner"),
         arrowCount: data.arrowCount,
         photoUrl: savedFile.relativeUrl,
+        superseded: isSuperseded,
       },
     });
 
     // Berikan Respon Sukses Instan ke Runner (< 50ms)
     return c.json({
       success: true,
-      message: "Scorecard berhasil diunggah ke antrean",
+      message: isSuperseded
+        ? "Foto scorecard terbaru diperbarui di antrean yang sudah ada"
+        : "Scorecard berhasil diunggah ke antrean",
       id: queueItem.id,
       photoUrl: savedFile.relativeUrl,
+      superseded: isSuperseded,
     });
   } catch (error: any) {
     console.error("❌ [Queue Upload Error]:", error);
@@ -400,4 +437,80 @@ queueRouter.get("/:id", async (c) => {
   }
 
   return c.json({ success: true, item });
+});
+
+// 4. POST /queue/:id/skip (Data-Entry Melepas Antrean: Foto Buram / Tidak Terbaca)
+const skipQueueSchema = z.object({
+  pin: z.string().optional(),
+  dataEntryName: z.string().default("Data-Entry"),
+  reason: z.string().default("Foto Buram / Tidak Terbaca"),
+});
+
+queueRouter.post("/:id/skip", async (c) => {
+  try {
+    const queueId = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const parseResult = skipQueueSchema.safeParse(body);
+    if (!parseResult.success) {
+      return c.json({ success: false, message: "Validasi gagal", errors: parseResult.error.format() }, 400);
+    }
+    const data = parseResult.data;
+
+    const queueItem = await db.query.scoreQueue.findFirst({
+      where: eq(scoreQueue.id, queueId),
+    });
+
+    if (!queueItem) {
+      return c.json({ success: false, message: "Item antrean tidak ditemukan" }, 404);
+    }
+
+    const finalDataEntryName = data.dataEntryName || "Data-Entry";
+
+    // 🔒 PENTING: score_records dan rankings SAMA SEKALI TIDAK DIUBAH!
+    // Status queue diupdate ke DONE agar terangkat dari antrean aktif
+    await db
+      .update(scoreQueue)
+      .set({
+        status: "DONE",
+        dataEntryName: `${finalDataEntryName} (Foto Buram / Dilepas)`,
+        completedAt: new Date(),
+      })
+      .where(eq(scoreQueue.id, queueId));
+
+    // Audit Log Aktivitas
+    const rawIp = c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "";
+    const ipAddress = rawIp ? rawIp.split(",")[0]?.trim() || undefined : undefined;
+    await db.insert(activityLogs).values({
+      action: "queue_skip_unclear_photo",
+      userName: finalDataEntryName,
+      ipAddress,
+      detail: {
+        queueId,
+        participantId: queueItem.participantId,
+        participantName: queueItem.participantName,
+        reason: data.reason,
+        photoUrl: queueItem.localPhotoPath,
+      },
+    });
+
+    // Beritahu Socket Server untuk refresh antrean
+    const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
+    fetch(`${socketUrl}/clear-cache`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
+      },
+      body: JSON.stringify({ kategori: "all" }),
+    }).catch(() => {});
+
+    return c.json({
+      success: true,
+      message: "Antrean dilepas (Foto buram/tidak terbaca) tanpa mengubah skor.",
+      id: queueId,
+    });
+  } catch (error: any) {
+    console.error("❌ [Queue Skip Error]:", error);
+    return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
+  }
 });
