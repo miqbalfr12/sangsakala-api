@@ -5,10 +5,15 @@ import { events } from "./db/schema";
 import { eq } from "drizzle-orm";
 
 // Auto-ensure dynamic columns for event categories (isEliminasiDirect & isAduanDirect)
-queryClient`
-  ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_eliminasi_direct BOOLEAN NOT NULL DEFAULT false;
-  ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_aduan_direct BOOLEAN NOT NULL DEFAULT false;
-`.catch((err: any) => console.error("⚠️ [DB Migration Warning]:", err?.message));
+try {
+  await queryClient.unsafe(`
+    ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_eliminasi_direct BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_aduan_direct BOOLEAN NOT NULL DEFAULT false;
+  `);
+  console.log("✅ [DB Migration]: Kolom is_eliminasi_direct & is_aduan_direct siap.");
+} catch (err: any) {
+  console.error("⚠️ [DB Migration Warning]:", err?.message);
+}
 import { authRouter } from "./routes/auth";
 import { queueRouter } from "./routes/queue";
 import { scoresRouter } from "./routes/scores";
