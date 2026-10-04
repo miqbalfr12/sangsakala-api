@@ -607,16 +607,24 @@ inputRouter.post("/input", async (c) => {
 
     // 🚀 Invalidate Cache In-Memory API secara instan saat data entry/runner memasukkan skor baru
     invalidateViewerCache(category.slug);
+    if (event?.slug) {
+      invalidateViewerCache(category.slug, event.slug);
+    }
 
-    // 4. Beritahu Socket Server untuk pre-warm & refresh cache livescore
-    const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
+    // 4. Beritahu Socket Server untuk pre-warm & refresh cache livescore ke seluruh client penonton
+    const socketUrl = process.env.SOCKET_URL || process.env.INTERNAL_SOCKET_URL || "https://socket.sangsakala.com";
     fetch(`${socketUrl}/clear-cache`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
       },
-      body: JSON.stringify({ kategori: data.kategori }),
+      body: JSON.stringify({
+        kategori: category.slug,
+        kategoriSlug: category.slug,
+        kategoriName: category.name,
+        event: event?.slug || "default",
+      }),
     }).catch(() => {});
 
     return c.json({
