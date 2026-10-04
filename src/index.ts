@@ -1,8 +1,14 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { db } from "./db";
+import { db, queryClient } from "./db";
 import { events } from "./db/schema";
 import { eq } from "drizzle-orm";
+
+// Auto-ensure dynamic columns for event categories (isEliminasiDirect & isAduanDirect)
+queryClient`
+  ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_eliminasi_direct BOOLEAN NOT NULL DEFAULT false;
+  ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_aduan_direct BOOLEAN NOT NULL DEFAULT false;
+`.catch((err: any) => console.error("⚠️ [DB Migration Warning]:", err?.message));
 import { authRouter } from "./routes/auth";
 import { queueRouter } from "./routes/queue";
 import { scoresRouter } from "./routes/scores";

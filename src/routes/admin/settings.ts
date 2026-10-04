@@ -327,6 +327,8 @@ const defaultSelekcabCert = {
   period: "X-2026",
   bgCert: "",
   qrLogoUrl: "/logo-fespati-garut.png",
+  eventTitle: "SCORING DAY & SELEKCAB FESPATI GARUT 2026",
+  eventDateLocation: "yang diselenggarakan pada tanggal 17 Oktober 2026 di Kabupaten Garut",
   signerPelaksana: {
     name: "",
     title: "Ketua Pelaksana",
@@ -355,6 +357,8 @@ const defaultIhcCert = {
   period: "IX-2026",
   bgCert: "/bg-sertifikat-ihc-01.png",
   qrLogoUrl: "/logo-ihc.png",
+  eventTitle: "INDONESIA HORSEBOW COMPETITION 2026",
+  eventDateLocation: "yang diselenggarakan pada tanggal 19 September 2026 di Stadion Sepakbola Jayaraga, Kabupaten Garut",
   signerPelaksana: {
     name: "LIA NURLAELA",
     title: "Ketua Pelaksana",

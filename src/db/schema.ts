@@ -76,6 +76,8 @@ export const eventCategories = pgTable("event_categories", {
   kuotaEliminasi: integer("kuota_eliminasi").notNull().default(32), // 32, 16, 8, atau 0 (Tanpa Eliminasi)
   gelombangEliminasi: integer("gelombang_eliminasi").notNull().default(1),
   isEliminasiLocked: boolean("is_eliminasi_locked").notNull().default(true), // true = DRAFT, false = PUBLISHED
+  isEliminasiDirect: boolean("is_eliminasi_direct").notNull().default(false), // true = Tanpa babak eliminasi (Kualifikasi direct)
+  isAduanDirect: boolean("is_aduan_direct").notNull().default(false), // true = Tanpa babak aduan gugur (Eliminasi/Kualifikasi direct)
 
   // Konfigurasi Lapangan Khusus Aduan
   penilaianAduan: text("penilaian_aduan").notNull().default("Total Poin"), // "Total Poin" | "Set System"

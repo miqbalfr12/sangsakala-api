@@ -508,10 +508,12 @@ gbtKualifikasiRouter.patch("/categories/:id/settings", async (c) => {
     if (body.startBantalanAduan !== undefined) updateData.startBantalanAduan = Number(body.startBantalanAduan);
     if (body.gelombangAduan !== undefined) updateData.gelombangAduan = Number(body.gelombangAduan);
 
-    // Visibilitas
+    // Visibilitas & Direct Stage Control
     if (body.showKualifikasi !== undefined) updateData.showKualifikasi = Boolean(body.showKualifikasi);
     if (body.showEliminasi !== undefined) updateData.showEliminasi = Boolean(body.showEliminasi);
     if (body.showAduan !== undefined) updateData.showAduan = Boolean(body.showAduan);
+    if (body.isEliminasiDirect !== undefined) updateData.isEliminasiDirect = Boolean(body.isEliminasiDirect);
+    if (body.isAduanDirect !== undefined) updateData.isAduanDirect = Boolean(body.isAduanDirect);
 
     const [updated] = await db
       .update(eventCategories)
