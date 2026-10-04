@@ -9,8 +9,9 @@ try {
   await queryClient.unsafe(`
     ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_eliminasi_direct BOOLEAN NOT NULL DEFAULT false;
     ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_aduan_direct BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE event_categories ALTER COLUMN penilaian_aduan SET DEFAULT 'Akumulasi Total Skor';
   `);
-  console.log("✅ [DB Migration]: Kolom is_eliminasi_direct & is_aduan_direct siap.");
+  console.log("✅ [DB Migration]: Kolom is_eliminasi_direct & default penilaian_aduan siap.");
 } catch (err: any) {
   console.error("⚠️ [DB Migration Warning]:", err?.message);
 }

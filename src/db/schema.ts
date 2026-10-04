@@ -80,7 +80,7 @@ export const eventCategories = pgTable("event_categories", {
   isAduanDirect: boolean("is_aduan_direct").notNull().default(false), // true = Tanpa babak aduan gugur (Eliminasi/Kualifikasi direct)
 
   // Konfigurasi Lapangan Khusus Aduan
-  penilaianAduan: text("penilaian_aduan").notNull().default("Total Poin"), // "Total Poin" | "Set System"
+  penilaianAduan: text("penilaian_aduan").notNull().default("Akumulasi Total Skor"), // "Akumulasi Total Skor"
   startBantalanAduan: integer("start_bantalan_aduan").notNull().default(1),
   maxBantalanAduan: integer("max_bantalan_aduan").notNull().default(50),
   targetPerBantalanAduan: integer("target_per_bantalan_aduan").notNull().default(2),

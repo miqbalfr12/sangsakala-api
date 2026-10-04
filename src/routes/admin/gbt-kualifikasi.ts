@@ -380,7 +380,7 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         arrowEliminasi: category.arrowEliminasi || 6,
         quotaEliminasi: category.quotaEliminasi || 32,
         quotaAduan: category.quotaAduan || 16,
-        penilaianAduan: category.penilaianAduan || "Total Poin",
+        penilaianAduan: category.penilaianAduan || "Akumulasi Total Skor",
       },
       stats: {
         total: rows.length,
