@@ -503,6 +503,125 @@ export function buildAduanRoundsPlan(
       endBantalan: finalCfg.startBantalan + 1,
       matches: [m7, m8],
     });
+  } else if (baganSize === 4) {
+    // 4 Besar implementation
+    // 1. Semifinal (4 Besar) - 2 Matches (M1 & M2)
+    const r4Pairings = [
+      { m: 1, sA: 1, sB: 4 },
+      { m: 2, sA: 2, sB: 3 },
+    ];
+    const r4Cfg = getRoundConfig("r4", [1, 2]);
+    const r4Matches: AduanMatchPlan[] = r4Pairings.map((pair, idx) => {
+      const buttNum = r4Cfg.startBantalan + idx;
+      const ex = existingMap.get(pair.m);
+      const pA = sourceParticipants[pair.sA - 1] || null;
+      const pB = sourceParticipants[pair.sB - 1] || null;
+
+      const match: AduanMatchPlan = {
+        matchNumber: pair.m,
+        round: "Semifinal",
+        roundKey: "r4",
+        gelombang: r4Cfg.gelombang,
+        bantalan: buttNum,
+        targetFaceA: "A",
+        targetFaceB: "B",
+        slotLabel: `${r4Cfg.gelombang}-${buttNum} (Target A vs B)`,
+        seedA: pair.sA,
+        seedB: pair.sB,
+        feederA: `Seed #${pair.sA}`,
+        feederB: `Seed #${pair.sB}`,
+        participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId, score: (pA as any).score, soScore: (pA as any).soScore } : null,
+        participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId, score: (pB as any).score, soScore: (pB as any).soScore } : null,
+        scoreA: ex?.scoreA ?? null,
+        scoreB: ex?.scoreB ?? null,
+        winnerId: ex?.winnerId ?? null,
+        status: ex?.status ?? "PENDING",
+      };
+      allMatches.push(match);
+      return match;
+    });
+
+    rounds.push({
+      id: "r4",
+      title: "Semifinal (4 Besar)",
+      shortTitle: "Semifinal",
+      matchesCount: 2,
+      buttsCount: 2,
+      gelombang: r4Cfg.gelombang,
+      startBantalan: r4Cfg.startBantalan,
+      endBantalan: r4Cfg.startBantalan + 1,
+      matches: r4Matches,
+    });
+
+    // 2. Final & Perebutan Juara 3 - 2 Matches (M3: Juara 3, M4: Final Emas)
+    const finalCfg = getRoundConfig("final", [3, 4]);
+    const ex1 = existingMap.get(1);
+    const ex2 = existingMap.get(2);
+    const loser1 = ex1?.status === "DONE" && ex1?.winnerId ? (ex1.winnerId === ex1.participantAId ? ex1.participantBId : ex1.participantAId) : null;
+    const loser2 = ex2?.status === "DONE" && ex2?.winnerId ? (ex2.winnerId === ex2.participantAId ? ex2.participantBId : ex2.participantAId) : null;
+
+    const ex3 = existingMap.get(3);
+    const p3A = ex3?.participantAId ? partMap.get(ex3.participantAId) : loser1 ? partMap.get(loser1) : null;
+    const p3B = ex3?.participantBId ? partMap.get(ex3.participantBId) : loser2 ? partMap.get(loser2) : null;
+
+    const m3: AduanMatchPlan = {
+      matchNumber: 3,
+      round: "Perebutan Juara 3",
+      roundKey: "j3",
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Kalah Semifinal 1 (M1)",
+      feederB: "Kalah Semifinal 2 (M2)",
+      participantA: p3A ? { id: p3A.id, name: p3A.name, kontingen: p3A.kontingen, uniqueId: p3A.uniqueId } : null,
+      participantB: p3B ? { id: p3B.id, name: p3B.name, kontingen: p3B.kontingen, uniqueId: p3B.uniqueId } : null,
+      scoreA: ex3?.scoreA ?? null,
+      scoreB: ex3?.scoreB ?? null,
+      winnerId: ex3?.winnerId ?? null,
+      status: ex3?.status ?? "PENDING",
+    };
+
+    const ex4 = existingMap.get(4);
+    const p4A = ex4?.participantAId ? partMap.get(ex4.participantAId) : ex1?.winnerId ? partMap.get(ex1.winnerId) : null;
+    const p4B = ex4?.participantBId ? partMap.get(ex4.participantBId) : ex2?.winnerId ? partMap.get(ex2.winnerId) : null;
+
+    const m4: AduanMatchPlan = {
+      matchNumber: 4,
+      round: "Final Emas (Juara 1 & 2)",
+      roundKey: "final",
+      gelombang: finalCfg.gelombang,
+      bantalan: finalCfg.startBantalan + 1,
+      targetFaceA: "A",
+      targetFaceB: "B",
+      slotLabel: `${finalCfg.gelombang}-${finalCfg.startBantalan + 1} (Target A vs B)`,
+      seedA: null,
+      seedB: null,
+      feederA: "Pemenang Semifinal 1 (M1)",
+      feederB: "Pemenang Semifinal 2 (M2)",
+      participantA: p4A ? { id: p4A.id, name: p4A.name, kontingen: p4A.kontingen, uniqueId: p4A.uniqueId } : null,
+      participantB: p4B ? { id: p4B.id, name: p4B.name, kontingen: p4B.kontingen, uniqueId: p4B.uniqueId } : null,
+      scoreA: ex4?.scoreA ?? null,
+      scoreB: ex4?.scoreB ?? null,
+      winnerId: ex4?.winnerId ?? null,
+      status: ex4?.status ?? "PENDING",
+    };
+
+    allMatches.push(m3, m4);
+    rounds.push({
+      id: "final",
+      title: "Final & Perebutan Juara 3",
+      shortTitle: "Final & Juara 3",
+      matchesCount: 2,
+      buttsCount: 2,
+      gelombang: finalCfg.gelombang,
+      startBantalan: finalCfg.startBantalan,
+      endBantalan: finalCfg.startBantalan + 1,
+      matches: [m3, m4],
+    });
   }
 
   const effectiveRoundsConfig: Record<string, { gelombang: number; startBantalan: number; isPublished?: boolean }> = {};

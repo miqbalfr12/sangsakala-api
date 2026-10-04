@@ -350,18 +350,20 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    const isU9 = category.slug?.toLowerCase().includes("u9") || category.name?.toLowerCase().includes("u9");
-    if (isU9) {
+    const isAduanDirect = Boolean(category.isAduanDirect);
+    if (isAduanDirect) {
       return c.json({
         success: true,
-        isU9: true,
+        isU9: false,
+        isAduanDirect: true,
         category: {
           id: category.id,
           name: category.name,
           slug: category.slug,
+          maxBantalanAduan: category.maxBantalanAduan ?? 8,
           isAduanLocked: true,
         },
-        message: "Kategori U9 tidak menggunakan Babak Aduan. Juara ditentukan pada Kualifikasi.",
+        message: `Kategori ${category.name} tidak menggunakan Babak Aduan (Direct). Juara ditentukan pada babak sebelumnya.`,
       });
     }
 
@@ -471,9 +473,7 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
     });
 
     const isExcludedCategory = (cat: any) => {
-      const slug = (cat.slug || "").toLowerCase();
-      const name = (cat.name || "").toLowerCase();
-      return slug.includes("u9") || name.includes("u9") || Boolean(cat.isOfficial);
+      return Boolean(cat.isAduanDirect) || Boolean(cat.isOfficial);
     };
 
     const waveCategories: Array<{
@@ -662,7 +662,9 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
         quotaAduan,
         gelombangAduan: defaultGelombang,
         startBantalanAduan: defaultStartBantalan,
+        maxBantalanAduan: category.maxBantalanAduan ?? 8,
         aduanRoundsConfig: plan.roundsConfig,
+        isAduanDirect: Boolean(category.isAduanDirect),
         isAduanLocked: category.isAduanLocked,
       },
       roundsConfig: plan.roundsConfig,

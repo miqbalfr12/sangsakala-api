@@ -58,17 +58,14 @@ gbtEliminasiRouter.get("/gbt/eliminasi/preview/:categoryId", async (c) => {
     const startBantalan = Number(c.req.query("startBantalan") ?? category.startBantalanEliminasi ?? 1);
     const maxBantalan = Number(c.req.query("maxBantalan") ?? category.maxBantalanEliminasi ?? 50);
 
-    // 1. Pengecekan Khusus Kategori U9 (Hanya Kualifikasi)
-    const isU9 =
-      category.slug.toLowerCase().includes("u9") ||
-      category.name.toLowerCase().includes("u9") ||
-      kuota === 0;
+    // 1. Pengecekan Direct Eliminasi (Tanpa Babak Eliminasi)
+    const isDirect = Boolean(category.isEliminasiDirect) || kuota === 0;
 
-    if (isU9) {
+    if (isDirect) {
       return c.json({
         success: true,
         isNoEliminasi: true,
-        message: "Kategori U9 hanya memainkan babak Kualifikasi. Juara 1, 2, dan 3 langsung ditentukan dari Kualifikasi tanpa Eliminasi & Aduan.",
+        message: `Kategori ${category.name} tidak memainkan babak Eliminasi (Direct). Juara atau kelolosan ditentukan dari Kualifikasi.`,
         category: {
           id: category.id,
           name: category.name,
@@ -76,6 +73,8 @@ gbtEliminasiRouter.get("/gbt/eliminasi/preview/:categoryId", async (c) => {
           kuotaEliminasi: 0,
           gelombangEliminasi: gelombang,
           startBantalanEliminasi: startBantalan,
+          maxBantalanEliminasi: category.maxBantalanEliminasi ?? maxBantalan ?? 8,
+          isEliminasiDirect: true,
           isEliminasiLocked: true,
         },
         slots: [],
@@ -168,8 +167,7 @@ gbtEliminasiRouter.get("/gbt/eliminasi/preview/:categoryId", async (c) => {
       cat.slug === "demo-template" ||
       cat.name?.toLowerCase().includes("official") ||
       cat.name?.toLowerCase().includes("simulasi") ||
-      cat.slug?.toLowerCase().includes("u9") ||
-      cat.name?.toLowerCase().includes("u9") ||
+      Boolean(cat.isEliminasiDirect) ||
       (cat.kuotaEliminasi !== null && cat.kuotaEliminasi === 0);
 
     const otherCategories = await db.query.eventCategories.findMany({
@@ -306,7 +304,8 @@ gbtEliminasiRouter.get("/gbt/eliminasi/preview/:categoryId", async (c) => {
         kuotaEliminasi: kuota,
         gelombangEliminasi: gelombang,
         startBantalanEliminasi: startBantalan,
-        maxBantalanEliminasi: maxBantalan,
+        maxBantalanEliminasi: category.maxBantalanEliminasi ?? maxBantalan ?? 8,
+        isEliminasiDirect: Boolean(category.isEliminasiDirect),
         isEliminasiLocked: category.isEliminasiLocked,
       },
       slots,
@@ -444,8 +443,8 @@ gbtEliminasiRouter.post("/gbt/eliminasi/publish", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    if (category.slug.toLowerCase().includes("u9") || kuota === 0) {
-      return c.json({ success: false, message: "Kategori U9 tidak memiliki babak eliminasi" }, 400);
+    if (Boolean(category.isEliminasiDirect) || kuota === 0) {
+      return c.json({ success: false, message: "Kategori berstatus Direct (tidak memiliki babak eliminasi)" }, 400);
     }
 
     // Ambil ranking Kualifikasi teratas
@@ -482,8 +481,7 @@ gbtEliminasiRouter.post("/gbt/eliminasi/publish", async (c) => {
         cat.slug === "official" ||
         cat.slug === "demo-template" ||
         cat.name?.toLowerCase().includes("official") ||
-        cat.slug?.toLowerCase().includes("u9") ||
-        cat.name?.toLowerCase().includes("u9");
+        Boolean(cat.isEliminasiDirect);
 
       const allOtherCats = await db.query.eventCategories.findMany({
         where: and(
