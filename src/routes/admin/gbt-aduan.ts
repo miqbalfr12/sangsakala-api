@@ -464,9 +464,10 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
     const currentMinButt = currentStartBantalan;
     const currentMaxButt = currentStartBantalan + Math.max(0, currentButtsCount - 1);
 
-    // Deteksi Bentrok Lapangan & Atlet
+    // Deteksi Bentrok Lapangan & Atlet (Wajib Terisolasi per Event)
     const otherCategories = await db.query.eventCategories.findMany({
       where: and(
+        eq(eventCategories.eventId, category.eventId),
         eq(eventCategories.isOfficial, false),
         sql`${eventCategories.id} != ${category.id}`
       ),
@@ -474,6 +475,21 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
 
     const isExcludedCategory = (cat: any) => {
       return Boolean(cat.isAduanDirect) || Boolean(cat.isOfficial);
+    };
+
+    const isGenderPutri = (name: string = "", slug: string = "") => {
+      const n = (name || "").toLowerCase();
+      const s = (slug || "").toLowerCase();
+      return (
+        n.includes("putri") ||
+        /\bpi\b/.test(n) ||
+        n.includes("-pi") ||
+        n.includes(" pi") ||
+        s.includes("putri") ||
+        /\bpi\b/.test(s) ||
+        s.includes("-pi") ||
+        s.endsWith("pi")
+      );
     };
 
     const waveCategories: Array<{
@@ -484,6 +500,7 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       startBantalan: number;
       endBantalan: number;
       buttsCount: number;
+      color?: string;
     }> = [];
 
     const buttCollisions: any[] = [];
@@ -518,6 +535,9 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
             startBantalan: rStart,
             endBantalan: rEnd,
             buttsCount: r.count,
+            color: isGenderPutri(oc.name, oc.slug)
+              ? "bg-pink-600 text-white border-pink-700"
+              : "bg-sky-600 text-white border-sky-700",
           });
         }
       }
@@ -536,6 +556,9 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
           startBantalan: elimStart,
           endBantalan: elimEnd,
           buttsCount: elimButts,
+          color: isGenderPutri(oc.name, oc.slug)
+            ? "bg-pink-600 text-white border-pink-700"
+            : "bg-sky-600 text-white border-sky-700",
         });
       }
     }

@@ -226,7 +226,9 @@ gbtEliminasiRouter.get("/gbt/eliminasi/preview/:categoryId", async (c) => {
           startBantalan: start,
           endBantalan: end,
           buttsCount: count,
-          color: "bg-purple-600 text-white border-purple-700",
+          color: oc.slug?.includes("pi") || oc.name?.toLowerCase().includes("putri")
+            ? "bg-pink-600 text-white border-pink-700"
+            : "bg-sky-600 text-white border-sky-700",
         });
       }
     }
