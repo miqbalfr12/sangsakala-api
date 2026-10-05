@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.85.9] - 2026-10-05
+### Changed
+- feat(activity): audit log manajemen klub, tahapan, gbt, dan pengaturan
+
 ## [2.85.8] - 2026-10-04
 ### Changed
 - fix(gbt): isolate collision check per event and unify gender colors
