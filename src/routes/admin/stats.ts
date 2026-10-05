@@ -542,11 +542,42 @@ statsRouter.get("/activity-logs", async (c) => {
           eq(activityLogs.action, "delete_participant"),
           eq(activityLogs.action, "import_participants")
         ));
+      } else if (actionFilter === "klub") {
+        conditions.push(or(
+          eq(activityLogs.action, "create_club"),
+          eq(activityLogs.action, "update_club"),
+          eq(activityLogs.action, "delete_club")
+        ));
       } else if (actionFilter === "gbt") {
         conditions.push(or(
           eq(activityLogs.action, "gbt_manual_override"),
+          eq(activityLogs.action, "gbt_cancel_manual_override"),
           eq(activityLogs.action, "gbt_bulk_repack"),
-          eq(activityLogs.action, "sync_gbt_to_participants")
+          eq(activityLogs.action, "sync_gbt_to_participants"),
+          eq(activityLogs.action, "publish_gbt_eliminasi"),
+          eq(activityLogs.action, "gbt_draft_aduan"),
+          eq(activityLogs.action, "gbt_publish_aduan"),
+          eq(activityLogs.action, "gbt_lock_aduan"),
+          eq(activityLogs.action, "gbt_update_juara")
+        ));
+      } else if (actionFilter === "tahapan") {
+        conditions.push(or(
+          eq(activityLogs.action, "update_stage"),
+          eq(activityLogs.action, "batch_stage")
+        ));
+      } else if (actionFilter === "pengaturan") {
+        conditions.push(or(
+          eq(activityLogs.action, "update_event_config"),
+          eq(activityLogs.action, "change_active_event"),
+          eq(activityLogs.action, "update_maintenance"),
+          eq(activityLogs.action, "reset_aduan"),
+          eq(activityLogs.action, "update_certificate_config")
+        ));
+      } else if (actionFilter === "panitia") {
+        conditions.push(or(
+          eq(activityLogs.action, "create_panitia_user"),
+          eq(activityLogs.action, "update_panitia_user"),
+          eq(activityLogs.action, "delete_panitia_user")
         ));
       } else if (actionFilter === "skor_absen") {
         conditions.push(or(

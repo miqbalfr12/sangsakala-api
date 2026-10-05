@@ -89,6 +89,21 @@ settingsRouter.patch("/events/:id", async (c) => {
       .where(eq(events.id, id))
       .returning();
 
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "update_event_config",
+      userName: "Admin",
+      detail: {
+        eventId: id,
+        eventName: updated?.name,
+        changes: {
+          ktaRequirement,
+          paymentMethod,
+          evaluationTagLabel,
+        },
+      },
+    }).catch(() => {});
+
     return c.json({
       success: true,
       message: `Konfigurasi event "${updated.name}" berhasil diperbarui!`,
@@ -136,6 +151,17 @@ settingsRouter.patch("/active-event", async (c) => {
     invalidateViewerCache();
     notifyViewerRealtime();
     notifySocketLiveScore("ALL");
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "change_active_event",
+      userName: "Admin",
+      detail: {
+        eventId: targetEvent.id,
+        eventName: targetEvent.name,
+        slug: targetEvent.slug,
+      },
+    }).catch(() => {});
 
     return c.json({
       success: true,
@@ -212,6 +238,19 @@ settingsRouter.patch("/maintenance", async (c) => {
     // Beritahu socket server
     notifySocketLiveScore("ALL");
 
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "update_maintenance",
+      userName: "Admin",
+      detail: {
+        eventId: event.id,
+        eventName: event.name,
+        enabled: updatedMaintenance.enabled,
+        message: updatedMaintenance.message,
+        estimatedEndTime: updatedMaintenance.estimatedEndTime,
+      },
+    }).catch(() => {});
+
     return c.json({
       success: true,
       message: `Mode Maintenance berhasil ${updatedMaintenance.enabled ? "DIAKTIFKAN 🔒" : "DINONAKTIFKAN 🔓"}`,
@@ -259,6 +298,16 @@ settingsRouter.post("/settings/reset-aduan", async (c) => {
       // Invalidate semua viewer cache & socket notification
       invalidateViewerCache();
       notifyViewerRealtime();
+
+      // Audit Trail
+      await db.insert(activityLogs).values({
+        action: "reset_aduan",
+        userName: "Admin",
+        detail: {
+          resetAll: true,
+          message: "Reset seluruh match aduan dan kunci bagan semua kategori",
+        },
+      }).catch(() => {});
 
       return c.json({
         success: true,
@@ -308,6 +357,19 @@ settingsRouter.post("/settings/reset-aduan", async (c) => {
     // Invalidate viewer cache kategori ini & socket notification
     invalidateViewerCache(category.slug);
     notifyViewerRealtime(category.slug);
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "reset_aduan",
+      userName: "Admin",
+      detail: {
+        resetAll: false,
+        categoryId: category.id,
+        categoryName: category.name,
+        categorySlug: category.slug,
+        message: `Reset match aduan dan kunci bagan kategori ${category.name}`,
+      },
+    }).catch(() => {});
 
     return c.json({
       success: true,
@@ -461,6 +523,18 @@ settingsRouter.patch("/certificate-config", async (c) => {
 
     invalidateViewerCache();
     notifyViewerRealtime();
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "update_certificate_config",
+      userName: "Admin",
+      detail: {
+        eventId: event.id,
+        eventName: event.name,
+        eventSlug: event.slug,
+        certificate: updatedCertificate,
+      },
+    }).catch(() => {});
 
     return c.json({
       success: true,

@@ -122,6 +122,18 @@ stagesRouter.patch("/stages/:id", async (c) => {
     // Beritahu socket server agar live viewer me-refresh stage tab
     notifySocketLiveScore(updatedCat.slug);
 
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "update_stage",
+      userName: "Admin",
+      detail: {
+        categoryId: id,
+        categoryName: updatedCat.name,
+        categorySlug: updatedCat.slug,
+        changes: updateData,
+      },
+    }).catch(() => {});
+
     return c.json({
       success: true,
       message: `Status tahapan ${updatedCat.name} berhasil diperbarui`,
@@ -197,6 +209,17 @@ stagesRouter.post("/stages/batch", async (c) => {
 
     // Beritahu socket server agar live viewer me-refresh stage tab
     notifySocketLiveScore("ALL");
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "batch_stage",
+      userName: "Admin",
+      detail: {
+        batchAction: action,
+        message: msg,
+        appliedSettings: updateSet,
+      },
+    }).catch(() => {});
 
     return c.json({ success: true, message: msg });
   } catch (error: any) {

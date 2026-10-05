@@ -54,6 +54,16 @@ gbtAduanRouter.post("/gbt/aduan/update-juara", async (c) => {
       .set({ juaraLabel: juaraLabel || null })
       .where(eq(participantCategories.id, pCatId));
       
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "gbt_update_juara",
+      userName: "Admin",
+      detail: {
+        pCatId,
+        juaraLabel: juaraLabel || null,
+      },
+    }).catch(() => {});
+
     return c.json({ success: true, message: "Berhasil update juaraLabel" });
   } catch (err: any) {
     console.error("Gagal update juaraLabel:", err);
@@ -793,6 +803,18 @@ gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
     // Sinkronkan seluruh bagan matches ke database (HANYA matches, TIDAK ubah participantCategories)
     await syncCategoryAduanMatches(category, defaultG, defaultSB, quotaAduan, currentConfig);
 
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "gbt_draft_aduan",
+      userName: "Admin",
+      detail: {
+        categoryId: category.id,
+        categoryName: category.name,
+        targetRound: targetRound || "all",
+        quotaAduan,
+      },
+    }).catch(() => {});
+
     return c.json({
       success: true,
       message: targetRound && targetRound !== "all"
@@ -882,6 +904,19 @@ gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
       final: "Final & Juara 3",
     };
 
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "gbt_publish_aduan",
+      userName: "Admin",
+      detail: {
+        categoryId: category.id,
+        categoryName: category.name,
+        targetRound: targetRound || "all",
+        roundTitle: targetRound ? roundTitleMap[targetRound] || targetRound : "Seluruh Babak",
+        quotaAduan,
+      },
+    }).catch(() => {});
+
     return c.json({
       success: true,
       message: targetRound && targetRound !== "all"
@@ -951,6 +986,18 @@ gbtAduanRouter.post("/gbt/aduan/lock", async (c) => {
 
     // ⚡ Broadcast realtime ke score-viewer dan bersihkan cache
     notifyViewerRealtime(category.slug);
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "gbt_lock_aduan",
+      userName: "Admin",
+      detail: {
+        categoryId: category.id,
+        categoryName: category.name,
+        targetRound: targetRound || "all",
+        status: "DRAFT",
+      },
+    }).catch(() => {});
 
     return c.json({
       success: true,

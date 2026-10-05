@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { db } from "../../db";
-import { fespatiClubs } from "../../db/schema";
+import { fespatiClubs, activityLogs } from "../../db/schema";
 import { eq } from "drizzle-orm";
 import { requireRole } from "../../middleware/jwt";
 
@@ -30,6 +30,18 @@ clubsAdminRouter.post("/clubs", requireRole(["master"]), async (c) => {
       status: status || "ACTIVE",
     }).returning();
 
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "create_club",
+      userName: "Admin",
+      detail: {
+        clubId: inserted.id,
+        name: inserted.name,
+        skNumber: inserted.skNumber || null,
+        status: inserted.status,
+      },
+    }).catch(() => {});
+
     return c.json({ success: true, data: inserted });
   } catch (err: any) {
     return c.json({ success: false, message: err.message }, 500);
@@ -52,6 +64,22 @@ clubsAdminRouter.patch("/clubs/:id", requireRole(["master"]), async (c) => {
       .where(eq(fespatiClubs.id, id))
       .returning();
 
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "update_club",
+      userName: "Admin",
+      detail: {
+        clubId: id,
+        name: updated?.name,
+        changedFields: Object.keys(updates).filter((k) => k !== "updatedAt"),
+        newValues: {
+          name: updated?.name,
+          skNumber: updated?.skNumber,
+          status: updated?.status,
+        },
+      },
+    }).catch(() => {});
+
     return c.json({ success: true, data: updated });
   } catch (err: any) {
     return c.json({ success: false, message: err.message }, 500);
@@ -62,7 +90,26 @@ clubsAdminRouter.patch("/clubs/:id", requireRole(["master"]), async (c) => {
 clubsAdminRouter.delete("/clubs/:id", requireRole(["master"]), async (c) => {
   try {
     const id = c.req.param("id");
+
+    // Fetch nama klub sebelum dihapus untuk dicatat di log
+    const existing = await db.query.fespatiClubs.findFirst({
+      where: eq(fespatiClubs.id, id),
+    });
+
     await db.delete(fespatiClubs).where(eq(fespatiClubs.id, id));
+
+    // Audit Trail
+    await db.insert(activityLogs).values({
+      action: "delete_club",
+      userName: "Admin",
+      detail: {
+        clubId: id,
+        name: existing?.name || "-",
+        skNumber: existing?.skNumber || null,
+        status: existing?.status || "-",
+      },
+    }).catch(() => {});
+
     return c.json({ success: true, message: "Klub berhasil dihapus" });
   } catch (err: any) {
     return c.json({ success: false, message: err.message }, 500);
