@@ -10,8 +10,30 @@ try {
     ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_eliminasi_direct BOOLEAN NOT NULL DEFAULT false;
     ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_aduan_direct BOOLEAN NOT NULL DEFAULT false;
     ALTER TABLE event_categories ALTER COLUMN penilaian_aduan SET DEFAULT 'Akumulasi Total Skor';
+
+    CREATE TABLE IF NOT EXISTS mail_domains (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name TEXT NOT NULL UNIQUE,
+      is_active BOOLEAN NOT NULL DEFAULT true
+    );
+    CREATE TABLE IF NOT EXISTS mail_users (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      domain_id UUID REFERENCES mail_domains(id) ON DELETE CASCADE,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      quota_bytes BIGINT,
+      wa_number TEXT,
+      is_active BOOLEAN NOT NULL DEFAULT true
+    );
+    CREATE TABLE IF NOT EXISTS mail_aliases (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      domain_id UUID REFERENCES mail_domains(id) ON DELETE CASCADE,
+      source_email TEXT NOT NULL,
+      destination_email TEXT NOT NULL,
+      is_active BOOLEAN NOT NULL DEFAULT true
+    );
   `);
-  console.log("✅ [DB Migration]: Kolom is_eliminasi_direct & default penilaian_aduan siap.");
+  console.log("✅ [DB Migration]: Kolom is_eliminasi_direct & default penilaian_aduan siap. Tabel Mail Server siap.");
 } catch (err: any) {
   console.error("⚠️ [DB Migration Warning]:", err?.message);
 }

@@ -3,6 +3,7 @@ import {
   uuid,
   text,
   integer,
+  bigint,
   boolean,
   timestamp,
   jsonb,
@@ -486,4 +487,37 @@ export const fespatiClubs = pgTable("fespati_clubs", {
   skNumber: text("sk_number"), // Nomor SK pengesahan
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ==========================================
+// 17. MAIL DOMAINS (Virtual Domains untuk Email)
+// ==========================================
+export const mailDomains = pgTable("mail_domains", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull().unique(), // e.g. "sangsakala.com"
+  isActive: boolean("is_active").notNull().default(true),
+});
+
+// ==========================================
+// 18. MAIL USERS (Virtual Users & Notifikasi WA)
+// ==========================================
+export const mailUsers = pgTable("mail_users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  domainId: uuid("domain_id").references(() => mailDomains.id, { onDelete: "cascade" }),
+  email: text("email").notNull().unique(), // e.g. "admin@sangsakala.com"
+  passwordHash: text("password_hash").notNull(),
+  quotaBytes: bigint("quota_bytes", { mode: 'number' }),
+  waNumber: text("wa_number"), // Format internasional: 6281234567890
+  isActive: boolean("is_active").notNull().default(true),
+});
+
+// ==========================================
+// 19. MAIL ALIASES (Email Forwarding)
+// ==========================================
+export const mailAliases = pgTable("mail_aliases", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  domainId: uuid("domain_id").references(() => mailDomains.id, { onDelete: "cascade" }),
+  sourceEmail: text("source_email").notNull(), // e.g. "info@sangsakala.com"
+  destinationEmail: text("destination_email").notNull(), // e.g. "admin@sangsakala.com"
+  isActive: boolean("is_active").notNull().default(true),
 });
