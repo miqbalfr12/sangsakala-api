@@ -193,6 +193,17 @@ removebgRouter.get("/status", async (c) => {
       withoutCutout,
       manualCount,
       autoCount,
+      bulkJob: {
+        running: bulkJobState.running,
+        total: bulkJobState.total,
+        processed: bulkJobState.processed,
+        failed: bulkJobState.failed,
+        startedAt: bulkJobState.startedAt,
+        finishedAt: bulkJobState.finishedAt,
+        percentDone: bulkJobState.total > 0
+          ? Math.round((bulkJobState.processed + bulkJobState.failed) / bulkJobState.total * 100)
+          : 0,
+      },
     });
   } catch (error: any) {
     console.error("❌ [RemoveBG Status Error]:", error);
@@ -201,8 +212,20 @@ removebgRouter.get("/status", async (c) => {
 });
 
 // ==========================================
+// In-memory state untuk bulk job progress (reset saat API restart)
+// ==========================================
+export const bulkJobState = {
+  running: false,
+  total: 0,
+  processed: 0,
+  failed: 0,
+  startedAt: null as string | null,
+  finishedAt: null as string | null,
+};
+
+// ==========================================
 // 4. POST /admin/removebg/bulk
-// Proses background removal massal (sekuensial untuk menjaga beban VPS)
+// Fire-and-forget: return 202 langsung, proses di background
 // ==========================================
 removebgRouter.post("/bulk", async (c) => {
   try {
@@ -214,12 +237,21 @@ removebgRouter.post("/bulk", async (c) => {
       return c.json({ success: false, message: "Akses ditolak. Fitur ini khusus Master Admin." }, 403);
     }
 
+    if (bulkJobState.running) {
+      return c.json({
+        success: false,
+        message: "Bulk job sedang berjalan.",
+        progress: {
+          total: bulkJobState.total,
+          processed: bulkJobState.processed,
+          failed: bulkJobState.failed,
+        },
+      }, 409);
+    }
+
     // Cari peserta yang belum memiliki fotoCutoutUrl
     const participantsWithoutCutout = await db.query.participants.findMany({
-      where: or(
-        isNull(participants.fotoCutoutUrl),
-        eq(participants.fotoCutoutUrl, "")
-      ),
+      where: or(isNull(participants.fotoCutoutUrl), eq(participants.fotoCutoutUrl, "")),
     });
 
     const pIds = participantsWithoutCutout.map((p) => p.id);
@@ -240,42 +272,57 @@ removebgRouter.post("/bulk", async (c) => {
       }
     }
 
-    let processed = 0;
-    let failed = 0;
-
-    for (const p of participantsWithoutCutout) {
-      const sourcePhoto =
-        pCatMap.get(p.id) ||
+    const toProcess = participantsWithoutCutout.filter((p) => {
+      const source = pCatMap.get(p.id) ||
         (p.fotoUrl && (p.fotoUrl.includes("/uploads/absen/") || p.fotoUrl.includes("uploads/absen")) ? p.fotoUrl : null);
+      return Boolean(source);
+    });
 
-      if (!sourcePhoto) {
-        // Atlet belum memiliki foto absen, lewati
-        continue;
-      }
-
-      try {
-        const cutoutUrl = await processRemoveBg(sourcePhoto, "uploads/nobg", p.id);
-        await db
-          .update(participants)
-          .set({
-            fotoCutoutUrl: cutoutUrl,
-            fotoCutoutSource: "auto",
-          })
-          .where(eq(participants.id, p.id));
-        processed++;
-      } catch (err: any) {
-        console.error(`❌ [RemoveBG Bulk Error] Gagal memproses peserta ${p.id}:`, err?.message || err);
-        failed++;
-      }
+    if (toProcess.length === 0) {
+      return c.json({ success: true, message: "Tidak ada peserta yang perlu diproses.", queued: 0 });
     }
+
+    // Reset progress state & return 202 langsung tanpa blocking
+    bulkJobState.running = true;
+    bulkJobState.total = toProcess.length;
+    bulkJobState.processed = 0;
+    bulkJobState.failed = 0;
+    bulkJobState.startedAt = new Date().toISOString();
+    bulkJobState.finishedAt = null;
+
+    // Fire-and-forget — proses di background tanpa await
+    (async () => {
+      for (const p of toProcess) {
+        const sourcePhoto =
+          pCatMap.get(p.id) ||
+          (p.fotoUrl && (p.fotoUrl.includes("/uploads/absen/") || p.fotoUrl.includes("uploads/absen")) ? p.fotoUrl : null);
+        if (!sourcePhoto) continue;
+        try {
+          const cutoutUrl = await processRemoveBg(sourcePhoto, "uploads/nobg", p.id);
+          await db.update(participants).set({ fotoCutoutUrl: cutoutUrl, fotoCutoutSource: "auto" }).where(eq(participants.id, p.id));
+          bulkJobState.processed++;
+        } catch (err: any) {
+          console.error(`❌ [RemoveBG Bulk] Gagal peserta ${p.id}:`, err?.message || err);
+          bulkJobState.failed++;
+        }
+      }
+      bulkJobState.running = false;
+      bulkJobState.finishedAt = new Date().toISOString();
+      console.log(`✅ [RemoveBG Bulk] Selesai: ${bulkJobState.processed} berhasil, ${bulkJobState.failed} gagal.`);
+    })().catch((err) => {
+      console.error("❌ [RemoveBG Bulk Fatal]:", err);
+      bulkJobState.running = false;
+    });
 
     return c.json({
       success: true,
-      processed,
-      failed,
-    });
+      message: `Bulk job dimulai untuk ${toProcess.length} peserta. Cek progress via GET /admin/removebg/status.`,
+      queued: toProcess.length,
+    }, 202);
+
   } catch (error: any) {
     console.error("❌ [RemoveBG Bulk Error]:", error);
+    bulkJobState.running = false;
     return c.json({ success: false, message: error.message || "Internal Server Error" }, 500);
   }
 });
