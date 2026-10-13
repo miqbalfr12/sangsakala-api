@@ -10,6 +10,8 @@ try {
     ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_eliminasi_direct BOOLEAN NOT NULL DEFAULT false;
     ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS is_aduan_direct BOOLEAN NOT NULL DEFAULT false;
     ALTER TABLE event_categories ALTER COLUMN penilaian_aduan SET DEFAULT 'Akumulasi Total Skor';
+    ALTER TABLE participants ADD COLUMN IF NOT EXISTS foto_cutout_url TEXT;
+    ALTER TABLE participants ADD COLUMN IF NOT EXISTS foto_cutout_source TEXT;
 
     CREATE TABLE IF NOT EXISTS mail_domains (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -43,6 +45,7 @@ import { scoresRouter } from "./routes/scores";
 import { paymentsRouter } from "./routes/payments";
 import { absenRouter } from "./routes/absen";
 import { adminRouter } from "./routes/admin";
+import { removebgRouter } from "./routes/admin/removebg";
 import { registerRouter } from "./routes/register";
 import { ktaRouter } from "./routes/kta";
 import { logger, paymentLogger } from "./utils/logger";
@@ -170,6 +173,7 @@ app.route("/queue", queueRouter);
 app.route("/scores", scoresRouter);
 app.route("/payments", paymentsRouter);
 app.route("/absen", absenRouter);
+app.route("/admin/removebg", removebgRouter);
 app.route("/admin", adminRouter);
 app.route("/register", registerRouter);
 app.route("/kta", ktaRouter);
@@ -206,4 +210,5 @@ const server = Bun.serve({
 
 console.log(`🚀 [sangsakala-api] Server berjalan di http://localhost:${server.port}`);
 
+export { app };
 export default server;

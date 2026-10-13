@@ -2,7 +2,7 @@ import { join } from "path";
 import { existsSync, mkdirSync } from "fs";
 
 export async function saveBase64File(
-  folder: "scorecards" | "bukti" | "absen" | "certificates",
+  folder: "scorecards" | "bukti" | "absen" | "certificates" | "nobg" | "official",
   fileName: string,
   base64Data: string,
   mimeType: string = "image/jpeg"
@@ -32,7 +32,7 @@ export async function saveBase64File(
 }
 
 export async function saveBinaryFile(
-  folder: "scorecards" | "bukti" | "absen" | "certificates",
+  folder: "scorecards" | "bukti" | "absen" | "certificates" | "nobg" | "official",
   fileName: string,
   buffer: ArrayBuffer | Uint8Array,
   mimeType: string = "image/jpeg"

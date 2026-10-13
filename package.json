@@ -1,6 +1,6 @@
 {
   "name": "sangsakala-api",
-  "version": "2.86.1",
+  "version": "2.87.0",
   "module": "index.ts",
   "type": "module",
   "private": true,
@@ -21,6 +21,7 @@
     "typescript": "^7"
   },
   "dependencies": {
+    "@imgly/background-removal-node": "^1.4.5",
     "bcryptjs": "^3.0.3",
     "bullmq": "^6.3.4",
     "crypto-js": "^4.2.0",

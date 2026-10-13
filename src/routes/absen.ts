@@ -10,6 +10,8 @@ import {
 import { saveBase64File } from "../lib/storage";
 import { verifyPanitiaAccess } from "../lib/auth-helper";
 import { eq } from "drizzle-orm";
+import { join } from "path";
+import { queueRemoveBg } from "../lib/removebg";
 
 export const absenRouter = new Hono();
 
@@ -171,6 +173,12 @@ absenRouter.post("/", async (c) => {
           fotoUrl: fullPhotoUrl,
         })
         .where(eq(participants.id, participant.id));
+    }
+
+    // Fire-and-forget RemoveBG background job
+    if (photoUrl) {
+      const localPath = join(process.cwd(), photoUrl); // photoUrl is like /uploads/absen/...
+      queueRemoveBg(participant.id, localPath).catch(console.error);
     }
 
     // Audit Log Absensi
