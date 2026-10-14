@@ -10,7 +10,7 @@ import {
   aduanMatches,
   scoreQueue,
 } from "../../db/schema";
-import { eq, and, asc, or, inArray } from "drizzle-orm";
+import { eq, and, asc, or, inArray, sql } from "drizzle-orm";
 import { sortCategoriesCanonical } from "../../lib/categoryOrder";
 import { buildAduanRoundsPlan } from "../../lib/aduanPlan";
 import { viewerCache, VIEWER_CACHE_TTL } from "./cache";
@@ -119,6 +119,26 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       ),
     });
     const allCategories = sortCategoriesCanonical(rawCategories);
+
+    // 1b. Hitung jumlah peserta LUNAS per kategori untuk CategorySwitcher
+    const catCounts = allCategories.length > 0
+      ? await db
+          .select({
+            categoryId: participantCategories.categoryId,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(participantCategories)
+          .where(
+            and(
+              inArray(participantCategories.categoryId, allCategories.map((c) => c.id)),
+              eq(participantCategories.paymentStatus, "LUNAS")
+            )
+          )
+          .groupBy(participantCategories.categoryId)
+      : [];
+
+    const catCountMap = new Map<string, number>();
+    catCounts.forEach((r) => catCountMap.set(r.categoryId, Number(r.count)));
 
     // 2. Ambil seluruh peserta untuk pemetaan nama & No. Urut Pendaftaran Global
     const allParts = await db.query.participants.findMany({
@@ -772,6 +792,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
           showKualifikasi: Boolean(c.showKualifikasi),
           showEliminasi: !isCU9 && c.isEliminasiLocked === false && Boolean(c.showEliminasi),
           showAduan: !isCU9 && c.isAduanLocked === false && Boolean(c.showAduan),
+          participantCount: catCountMap.get(c.id) || 0,
         };
       }),
       parsedPendaftarData,
