@@ -7,12 +7,14 @@ import { eq } from "drizzle-orm";
 
 let removeBackgroundFn: ((image: any, configuration?: any) => Promise<Blob>) | null = null;
 
-try {
-  const mod = await import("@imgly/background-removal-node");
-  removeBackgroundFn = mod.removeBackground || mod.default || null;
-} catch (err: any) {
-  console.warn("⚠️ [@imgly/background-removal-node] tidak dapat dimuat:", err?.message);
-}
+(async () => {
+  try {
+    const mod = await import("@imgly/background-removal-node");
+    removeBackgroundFn = mod.removeBackground || mod.default || null;
+  } catch (err: any) {
+    // Lazy loaded in processRemoveBg if needed
+  }
+})();
 
 /**
  * Memproses background removal dari file gambar lokal atau URL
