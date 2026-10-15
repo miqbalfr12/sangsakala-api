@@ -213,6 +213,8 @@ participantsRouter.get("/participants", async (c) => {
     return c.json({
       success: true,
       count: filtered.length,
+      eventSlug: activeEvent?.slug || "scoring-day-selekcab-garut-2026",
+      eventName: activeEvent?.name || "Scoring Day Selekcab Garut 2026",
       participants: filtered,
     });
   } catch (error: any) {
