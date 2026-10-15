@@ -107,6 +107,69 @@ const getHealthInfo = async (c: any) => {
 app.get("/", getHealthInfo);
 app.get("/health", getHealthInfo);
 
+// Ekosistem Versions Endpoint (Cross-Project Inspection)
+app.get("/versions", async (c) => {
+  const projectDirs: Record<string, string[]> = {
+    web: [
+      "/home/sangsakala/sangsakala-web",
+      "../sangsakala-web",
+    ],
+    score: [
+      "/home/sangsakala/score-viewer-ihc",
+      "../score-viewer-ihc",
+      "../score-viewer",
+    ],
+    admin: [
+      "/home/sangsakala/sangsakala-admin",
+      "../sangsakala-admin",
+    ],
+    api: [
+      "/home/sangsakala/sangsakala-api",
+      ".",
+    ],
+    socket: [
+      "/home/sangsakala/sangsakala-socket",
+      "../sangsakala-socket",
+    ],
+    wabot: [
+      "/home/sangsakala/sangsakala-wabot",
+      "../sangsakala-wabot",
+    ],
+  };
+
+  const results: Record<string, any> = {};
+
+  for (const [key, candidates] of Object.entries(projectDirs)) {
+    let ver = "N/A";
+    let foundName = key;
+    for (const dir of candidates) {
+      try {
+        const pkgFile = `${dir}/package.json`;
+        const file = Bun.file(pkgFile);
+        if (await file.exists()) {
+          const json = await file.json();
+          if (json.version) {
+            ver = `v${json.version}`;
+            foundName = json.name || key;
+            break;
+          }
+        }
+      } catch {}
+    }
+    results[key] = {
+      name: foundName,
+      version: ver,
+    };
+  }
+
+  return c.json({
+    success: true,
+    environment: process.env.NODE_ENV || "production",
+    timestamp: new Date().toISOString(),
+    versions: results,
+  });
+});
+
 // Public Maintenance Status Check
 app.get("/public/maintenance", async (c) => {
   try {
