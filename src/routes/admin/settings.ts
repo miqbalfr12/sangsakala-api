@@ -34,7 +34,6 @@ import {
   cleanString,
   parseDateToISO,
   normalizeCategorySlug,
-  EVENT_SLUG,
   getActiveEvent,
   getActiveEventSlug,
 } from "./_helpers";
@@ -182,14 +181,12 @@ settingsRouter.patch("/active-event", async (c) => {
 // ==========================================
 settingsRouter.get("/maintenance", async (c) => {
   try {
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, EVENT_SLUG),
-    });
+    const event = await getActiveEvent();
 
     const config = (event?.config as any) || {};
     const maintenance = config.maintenance || {
       enabled: false,
-      message: "Kami sedang melakukan optimalisasi sistem dan persiapan data untuk Indonesia Horsebow Competition 2026 agar performa maksimal.",
+      message: "Kami sedang melakukan optimalisasi sistem dan persiapan data agar performa maksimal.",
       estimatedEndTime: "03:00 WIB",
       bypassKey: "ihc2026-vip",
     };
@@ -209,9 +206,7 @@ settingsRouter.patch("/maintenance", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const { enabled, message, estimatedEndTime, bypassKey } = body;
 
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, EVENT_SLUG),
-    });
+    const event = await getActiveEvent();
 
     if (!event) {
       return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 404);

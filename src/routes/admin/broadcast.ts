@@ -33,7 +33,7 @@ import {
   cleanString,
   parseDateToISO,
   normalizeCategorySlug,
-  EVENT_SLUG,
+  getActiveEvent,
 } from "./_helpers";
 
 export const broadcastRouter = new Hono();
@@ -45,9 +45,7 @@ export const broadcastRouter = new Hono();
 // GET /admin/broadcast/config - Ambil konfigurasi WhatsApp Target & URL Basis
 broadcastRouter.get("/broadcast/config", async (c) => {
   try {
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, EVENT_SLUG),
-    });
+    const event = await getActiveEvent();
 
     const config = (event?.config as any) || {};
     const broadcastTarget = config.whatsappBroadcastTarget || "120363427406135898@g.us";
@@ -72,9 +70,7 @@ broadcastRouter.patch("/broadcast/config", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const { whatsappBroadcastTarget, whatsappScoreViewerBaseUrl } = body;
 
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, EVENT_SLUG),
-    });
+    const event = await getActiveEvent();
 
     if (!event) {
       return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 404);
@@ -125,9 +121,7 @@ broadcastRouter.post("/broadcast/stage-event", async (c) => {
       return c.json({ success: false, message: "Parameter actionType wajib diisi" }, 400);
     }
 
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, EVENT_SLUG),
-    });
+    const event = await getActiveEvent();
 
     if (!event) {
       return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 404);

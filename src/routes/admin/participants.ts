@@ -33,7 +33,6 @@ import {
   cleanString,
   parseDateToISO,
   normalizeCategorySlug,
-  EVENT_SLUG,
   getActiveEvent,
 } from "./_helpers";
 
@@ -48,8 +47,17 @@ participantsRouter.get("/participants", async (c) => {
     const search = c.req.query("q") || "";
     const categoryId = c.req.query("categoryId") || "";
     const status = c.req.query("status") || "";
+    const eventSlugQuery = c.req.query("eventSlug");
 
-    const activeEvent = await getActiveEvent();
+    let activeEvent = null;
+    if (eventSlugQuery) {
+      activeEvent = await db.query.events.findFirst({
+        where: eq(events.slug, eventSlugQuery.trim()),
+      });
+    }
+    if (!activeEvent) {
+      activeEvent = await getActiveEvent();
+    }
     const eventId = activeEvent?.id;
 
     const allCats = await db.query.eventCategories.findMany({
@@ -229,7 +237,20 @@ participantsRouter.get("/participants", async (c) => {
 // ==========================================
 participantsRouter.get("/orders-summary", async (c) => {
   try {
+    const eventSlugQuery = c.req.query("eventSlug");
+    let targetEvent = null;
+    if (eventSlugQuery) {
+      targetEvent = await db.query.events.findFirst({
+        where: eq(events.slug, eventSlugQuery.trim()),
+      });
+    }
+    if (!targetEvent) {
+      targetEvent = await getActiveEvent();
+    }
+    const eventId = targetEvent?.id;
+
     const allParts = await db.query.participants.findMany({
+      where: eventId ? eq(participants.eventId, eventId) : undefined,
       columns: {
         orderId: true,
         koordinatorName: true,
@@ -262,7 +283,12 @@ participantsRouter.get("/orders-summary", async (c) => {
     }
 
     const orders = Array.from(orderMap.values()).sort((a, b) => b.count - a.count);
-    return c.json({ success: true, orders });
+    return c.json({
+      success: true,
+      eventSlug: targetEvent?.slug,
+      eventName: targetEvent?.name,
+      orders,
+    });
   } catch (err: any) {
     return c.json({ success: false, message: err.message }, 500);
   }
@@ -298,15 +324,22 @@ participantsRouter.post("/participants", async (c) => {
       koordinatorProvinsi,
       koordinatorKabupatenKota,
       evaluationTag,
+      eventSlug: customEventSlug,
     } = body;
 
     if (!name || !name.trim()) {
       return c.json({ success: false, message: "Nama peserta wajib diisi" }, 400);
     }
 
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, EVENT_SLUG),
-    });
+    let event = null;
+    if (customEventSlug && typeof customEventSlug === "string") {
+      event = await db.query.events.findFirst({
+        where: eq(events.slug, customEventSlug.trim()),
+      });
+    }
+    if (!event) {
+      event = await getActiveEvent();
+    }
     if (!event) {
       return c.json({ success: false, message: "Event aktif tidak ditemukan" }, 404);
     }
@@ -321,9 +354,12 @@ participantsRouter.post("/participants", async (c) => {
     let regType = "Individu";
 
     if (targetMode === "EXISTING_ORDER" && finalOrderId) {
-      // Ambil data order tujuan dari salah satu anggota yang sudah ada
+      // Ambil data order tujuan dari salah satu anggota yang sudah ada dalam event yang sama
       const existingOrderPart = await db.query.participants.findFirst({
-        where: eq(participants.orderId, finalOrderId),
+        where: and(
+          eq(participants.orderId, finalOrderId),
+          eq(participants.eventId, event.id)
+        ),
       });
       if (existingOrderPart) {
         finalKoordName = finalKoordName || existingOrderPart.koordinatorName;
@@ -411,7 +447,10 @@ participantsRouter.post("/participants", async (c) => {
 
     for (const item of normalizedCats) {
       const catObj = await db.query.eventCategories.findFirst({
-        where: or(eq(eventCategories.id, item.categoryId), eq(eventCategories.slug, item.categoryId)),
+        where: and(
+          eq(eventCategories.eventId, event.id),
+          or(eq(eventCategories.id, item.categoryId), eq(eventCategories.slug, item.categoryId))
+        ),
       });
       if (catObj) {
         const isLunas = item.isFreePass || (paymentStatus || "LUNAS") === "LUNAS";
@@ -455,6 +494,9 @@ participantsRouter.post("/participants", async (c) => {
       userName,
       ipAddress,
       detail: {
+        eventId: event.id,
+        eventSlug: event.slug,
+        eventName: event.name,
         participantId: newParticipant.id,
         uniqueId: newParticipant.uniqueId,
         name: newParticipant.name,
