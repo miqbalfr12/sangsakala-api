@@ -420,6 +420,9 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       let juara3Kontingen = "";
 
       const SEEDING_MAP: Record<number, Array<{ m: number; sA: number; sB: number }>> = {
+        2: [
+          { m: 1, sA: 1, sB: 2 },
+        ],
         4: [
           { m: 1, sA: 1, sB: 4 },
           { m: 2, sA: 2, sB: 3 },
@@ -440,9 +443,15 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
           { m: 7, sA: 3, sB: 14 },
           { m: 8, sA: 6, sB: 11 },
         ],
+        32: [
+          { m: 1, sA: 1, sB: 32 }, { m: 2, sA: 16, sB: 17 }, { m: 3, sA: 8, sB: 25 }, { m: 4, sA: 9, sB: 24 },
+          { m: 5, sA: 4, sB: 29 }, { m: 6, sA: 13, sB: 20 }, { m: 7, sA: 5, sB: 28 }, { m: 8, sA: 12, sB: 21 },
+          { m: 9, sA: 2, sB: 31 }, { m: 10, sA: 15, sB: 18 }, { m: 11, sA: 7, sB: 26 }, { m: 12, sA: 10, sB: 23 },
+          { m: 13, sA: 3, sB: 30 }, { m: 14, sA: 14, sB: 19 }, { m: 15, sA: 6, sB: 27 }, { m: 16, sA: 11, sB: 22 },
+        ],
       };
 
-      const baganSize = [4, 8, 16, 32].includes(quotaAduan) ? quotaAduan : 16;
+      const baganSize = [2, 4, 8, 32].includes(quotaAduan) ? quotaAduan : 16;
       const round1Seeding = SEEDING_MAP[baganSize] || [];
       
       const virtualPlan = buildAduanRoundsPlan(quotaAduan, 1, 1, [], matches, category.aduanRoundsConfig);
@@ -598,20 +607,28 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       };
     } else if (effectiveShowAduan) {
       // Belum ada record aduan_matches yang diinput/disimpan di DB:
+      const isElimDirect = Boolean(category.isEliminasiDirect);
       const qualifiedElimPCats = pCats.filter((pc) => pc.isPassEliminasi);
       const minExpectedAduan = Math.min(pCats.length, quotaAduan);
-      const sourceList = elimRankList.length > 0
-        ? elimRankList.map((r) => partMap.get(r.participantId))
-        : (kualRankList.length > 0
+      const sourceList = isElimDirect
+        ? (kualRankList.length > 0
             ? kualRankList.map((r) => partMap.get(r.participantId))
-            : (qualifiedElimPCats.length >= minExpectedAduan && minExpectedAduan > 0
-                ? qualifiedElimPCats.map((pc) => partMap.get(pc.participantId))
-                : pCats.map((pc) => partMap.get(pc.participantId))));
+            : pCats.map((pc) => partMap.get(pc.participantId)))
+        : (elimRankList.length > 0
+            ? elimRankList.map((r) => partMap.get(r.participantId))
+            : (kualRankList.length > 0
+                ? kualRankList.map((r) => partMap.get(r.participantId))
+                : (qualifiedElimPCats.length >= minExpectedAduan && minExpectedAduan > 0
+                    ? qualifiedElimPCats.map((pc) => partMap.get(pc.participantId))
+                    : pCats.map((pc) => partMap.get(pc.participantId)))));
 
       const fallbackList = sourceList.filter(Boolean);
-      const baganSize = [4, 8, 16, 32].includes(quotaAduan) ? quotaAduan : 16;
+      const baganSize = [2, 4, 8, 32].includes(quotaAduan) ? quotaAduan : 16;
 
       const SEEDING_MAP: Record<number, Array<{ m: number; sA: number; sB: number }>> = {
+        2: [
+          { m: 1, sA: 1, sB: 2 },
+        ],
         4: [
           { m: 1, sA: 1, sB: 4 },
           { m: 2, sA: 2, sB: 3 },
@@ -633,10 +650,10 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
           { m: 8, sA: 6, sB: 11 },
         ],
         32: [
-          { m: 1, sA: 1, sB: 32 }, { m: 2, sA: 16, sB: 17 }, { m: 3, sA: 9, sB: 24 }, { m: 4, sA: 8, sB: 25 },
-          { m: 5, sA: 5, sB: 28 }, { m: 6, sA: 12, sB: 21 }, { m: 7, sA: 13, sB: 20 }, { m: 8, sA: 4, sB: 29 },
-          { m: 9, sA: 3, sB: 30 }, { m: 10, sA: 14, sB: 19 }, { m: 11, sA: 11, sB: 22 }, { m: 12, sA: 6, sB: 27 },
-          { m: 13, sA: 7, sB: 26 }, { m: 14, sA: 10, sB: 23 }, { m: 15, sA: 15, sB: 18 }, { m: 16, sA: 2, sB: 31 },
+          { m: 1, sA: 1, sB: 32 }, { m: 2, sA: 16, sB: 17 }, { m: 3, sA: 8, sB: 25 }, { m: 4, sA: 9, sB: 24 },
+          { m: 5, sA: 4, sB: 29 }, { m: 6, sA: 13, sB: 20 }, { m: 7, sA: 5, sB: 28 }, { m: 8, sA: 12, sB: 21 },
+          { m: 9, sA: 2, sB: 31 }, { m: 10, sA: 15, sB: 18 }, { m: 11, sA: 7, sB: 26 }, { m: 12, sA: 10, sB: 23 },
+          { m: 13, sA: 3, sB: 30 }, { m: 14, sA: 14, sB: 19 }, { m: 15, sA: 6, sB: 27 }, { m: 16, sA: 11, sB: 22 },
         ],
       };
 
@@ -740,7 +757,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       parsedAduanData = {
         baganSize,
         rounds,
-        juara3Match: {
+        juara3Match: baganSize === 2 ? null : {
           id: "aduan-bronze",
           participants: [
             { label: "", name: "", kontingen: "-", totalScore: "-", details: buildEmptyDetails(), isWinner: false },

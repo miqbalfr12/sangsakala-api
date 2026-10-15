@@ -174,6 +174,48 @@ gbtAduanRouter.post("/gbt/aduan/sync-certificates", async (c) => {
 import { buildAduanRoundsPlan, type AduanMatchPlan, type AduanRoundPlan } from "../../lib/aduanPlan";
 export { buildAduanRoundsPlan, type AduanMatchPlan, type AduanRoundPlan };
 
+function getAduanAvailableRounds(quota: number) {
+  if (quota === 2) {
+    return [{ id: "final", title: "Final Emas", count: 1 }];
+  }
+  if (quota === 4) {
+    return [
+      { id: "r4", title: "Semifinal", count: 2 },
+      { id: "final", title: "Final", count: 2 },
+    ];
+  }
+  if (quota === 8) {
+    return [
+      { id: "r8", title: "8 Besar", count: 4 },
+      { id: "r4", title: "Semifinal", count: 2 },
+      { id: "final", title: "Final", count: 2 },
+    ];
+  }
+  if (quota === 32) {
+    return [
+      { id: "r32", title: "32 Besar", count: 16 },
+      { id: "r16", title: "16 Besar", count: 8 },
+      { id: "r8", title: "8 Besar", count: 4 },
+      { id: "r4", title: "Semifinal", count: 2 },
+      { id: "final", title: "Final", count: 2 },
+    ];
+  }
+  return [
+    { id: "r16", title: "16 Besar", count: 8 },
+    { id: "r8", title: "8 Besar", count: 4 },
+    { id: "r4", title: "Semifinal", count: 2 },
+    { id: "final", title: "Final", count: 2 },
+  ];
+}
+
+function getAduanRoundIds(quota: number): string[] {
+  if (quota === 2) return ["final"];
+  if (quota === 4) return ["r4", "final"];
+  if (quota === 8) return ["r8", "r4", "final"];
+  if (quota === 32) return ["r32", "r16", "r8", "r4", "final"];
+  return ["r16", "r8", "r4", "final"];
+}
+
 async function syncCategoryAduanMatches(
   category: any,
   gelombang: number,
@@ -218,13 +260,17 @@ async function syncCategoryAduanMatches(
     limit: quotaAduan,
   });
 
-  const sourcePCats = elimRankings.length > 0
-    ? elimRankings
-    : kualRankings.length > 0
-    ? kualRankings
-    : elimPCats.length > 0
-    ? elimPCats
-    : paidPCats;
+  const isElimDirect = Boolean(category.isEliminasiDirect);
+
+  const sourcePCats = isElimDirect
+    ? (kualRankings.length > 0 ? kualRankings : paidPCats)
+    : (elimRankings.length > 0
+        ? elimRankings
+        : kualRankings.length > 0
+        ? kualRankings
+        : elimPCats.length > 0
+        ? elimPCats
+        : paidPCats);
 
   const sourcePartIds = sourcePCats.map((r: any) => r.participantId);
   const parts = await db.query.participants.findMany({
@@ -232,7 +278,15 @@ async function syncCategoryAduanMatches(
   });
   const partMap = new Map(parts.map((p) => [p.id, p]));
 
-  const sourceParticipants = sourcePartIds.map((pid) => partMap.get(pid)).filter(Boolean);
+  const sourceParticipants = sourcePCats.map((r: any) => {
+    const p = partMap.get(r.participantId);
+    if (!p) return null;
+    return {
+      ...p,
+      score: r.totalSkor ?? "-",
+      soScore: r.shootoffScore ?? "-",
+    };
+  }).filter(Boolean);
 
   const existingMatches = await db.query.aduanMatches.findMany({
     where: eq(aduanMatches.categoryId, category.id),
@@ -377,7 +431,7 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       });
     }
 
-    const quotaAduan = [4, 8].includes(Number(category.quotaAduan))
+    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
       ? Number(category.quotaAduan)
       : 16;
 
@@ -429,13 +483,16 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       limit: quotaAduan,
     });
 
-    const sourcePCats = elimRankings.length > 0
-      ? elimRankings
-      : kualRankings.length > 0
-      ? kualRankings
-      : elimPCats.length > 0
-      ? elimPCats
-      : paidPCats;
+    const isElimDirect = Boolean(category.isEliminasiDirect);
+    const sourcePCats = isElimDirect
+      ? (kualRankings.length > 0 ? kualRankings : paidPCats)
+      : (elimRankings.length > 0
+          ? elimRankings
+          : kualRankings.length > 0
+          ? kualRankings
+          : elimPCats.length > 0
+          ? elimPCats
+          : paidPCats);
 
     const sourcePartIds = sourcePCats.map((r: any) => r.participantId);
     const parts = await db.query.participants.findMany({
@@ -519,17 +576,8 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       if (isExcludedCategory(oc)) continue;
 
       const ocRoundsConfig = (oc.aduanRoundsConfig as Record<string, { gelombang: number; startBantalan: number }>) || {};
-      const ocQuota = [4, 8].includes(Number(oc.quotaAduan)) ? Number(oc.quotaAduan) : 16;
-      const ocAvailableRounds = ocQuota === 4
-        ? [{ id: "r4", title: "Semifinal", count: 2 }, { id: "final", title: "Final", count: 2 }]
-        : ocQuota === 8
-        ? [{ id: "r8", title: "8 Besar", count: 4 }, { id: "r4", title: "Semifinal", count: 2 }, { id: "final", title: "Final", count: 2 }]
-        : [
-            { id: "r16", title: "16 Besar", count: 8 },
-            { id: "r8", title: "8 Besar", count: 4 },
-            { id: "r4", title: "Semifinal", count: 2 },
-            { id: "final", title: "Final", count: 2 },
-          ];
+      const ocQuota = [2, 4, 8, 32].includes(Number(oc.quotaAduan)) ? Number(oc.quotaAduan) : 16;
+      const ocAvailableRounds = getAduanAvailableRounds(ocQuota);
 
       for (const r of ocAvailableRounds) {
         const rG = ocRoundsConfig[r.id]?.gelombang ?? (oc.gelombangAduan || 1);
@@ -612,17 +660,8 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
 
       let ocQualifiedPartIds = new Set<string>();
       const ocRoundsConfig = (oc.aduanRoundsConfig as Record<string, { gelombang: number; startBantalan: number }>) || {};
-      const ocQuota = [4, 8].includes(Number(oc.quotaAduan)) ? Number(oc.quotaAduan) : 16;
-      const ocAvailableRounds = ocQuota === 4
-        ? [{ id: "r4", title: "Semifinal", count: 2 }, { id: "final", title: "Final", count: 2 }]
-        : ocQuota === 8
-        ? [{ id: "r8", title: "8 Besar", count: 4 }, { id: "r4", title: "Semifinal", count: 2 }, { id: "final", title: "Final", count: 2 }]
-        : [
-            { id: "r16", title: "16 Besar", count: 8 },
-            { id: "r8", title: "8 Besar", count: 4 },
-            { id: "r4", title: "Semifinal", count: 2 },
-            { id: "final", title: "Final", count: 2 },
-          ];
+      const ocQuota = [2, 4, 8, 32].includes(Number(oc.quotaAduan)) ? Number(oc.quotaAduan) : 16;
+      const ocAvailableRounds = getAduanAvailableRounds(ocQuota);
 
       const ocHasAduanInWave = ocAvailableRounds.some((r) => {
         const rG = ocRoundsConfig[r.id]?.gelombang ?? (oc.gelombangAduan || 1);
@@ -630,8 +669,9 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       });
 
       if (ocHasAduanInWave) {
+        const isOcElimDirect = Boolean(oc.isEliminasiDirect);
         const ocAduanRankings = await db.query.rankings.findMany({
-          where: and(eq(rankings.categoryId, oc.id), eq(rankings.tahap, "ELIMINASI")),
+          where: and(eq(rankings.categoryId, oc.id), eq(rankings.tahap, isOcElimDirect ? "KUALIFIKASI" : "ELIMINASI")),
           orderBy: [asc(rankings.rank)],
           limit: oc.quotaAduan || 16,
         });
@@ -761,7 +801,7 @@ gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    const quotaAduan = [4, 8].includes(Number(category.quotaAduan))
+    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
       ? Number(category.quotaAduan)
       : 16;
 
@@ -779,7 +819,7 @@ gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
         isPublished: currentConfig[targetRound]?.isPublished ?? false,
       };
     } else if (gelombang !== undefined && startBantalan !== undefined && (!roundsConfig || Object.keys(roundsConfig).length === 0)) {
-      const roundIds = quotaAduan === 8 ? ["r8", "r4", "final"] : ["r16", "r8", "r4", "final"];
+      const roundIds = getAduanRoundIds(quotaAduan);
       for (const rid of roundIds) {
         if (!currentConfig[rid]) {
           currentConfig[rid] = { gelombang: Number(gelombang), startBantalan: Number(startBantalan), isPublished: false };
@@ -787,8 +827,8 @@ gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
       }
     }
 
-    const defaultG = currentConfig["r16"]?.gelombang ?? currentConfig["r8"]?.gelombang ?? Number(gelombang ?? category.gelombangAduan ?? 1);
-    const defaultSB = currentConfig["r16"]?.startBantalan ?? currentConfig["r8"]?.startBantalan ?? Number(startBantalan ?? category.startBantalanAduan ?? 1);
+    const defaultG = currentConfig["r32"]?.gelombang ?? currentConfig["r16"]?.gelombang ?? currentConfig["r8"]?.gelombang ?? currentConfig["r4"]?.gelombang ?? currentConfig["final"]?.gelombang ?? Number(gelombang ?? category.gelombangAduan ?? 1);
+    const defaultSB = currentConfig["r32"]?.startBantalan ?? currentConfig["r16"]?.startBantalan ?? currentConfig["r8"]?.startBantalan ?? currentConfig["r4"]?.startBantalan ?? currentConfig["final"]?.startBantalan ?? Number(startBantalan ?? category.startBantalanAduan ?? 1);
 
     await db
       .update(eventCategories)
@@ -843,7 +883,7 @@ gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    const quotaAduan = [4, 8].includes(Number(category.quotaAduan))
+    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
       ? Number(category.quotaAduan)
       : 16;
 
@@ -854,7 +894,7 @@ gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
       currentConfig = { ...currentConfig, ...roundsConfig };
     }
 
-    const roundIds = quotaAduan === 8 ? ["r8", "r4", "final"] : ["r16", "r8", "r4", "final"];
+    const roundIds = getAduanRoundIds(quotaAduan);
 
     if (targetRound && targetRound !== "all") {
       currentConfig[targetRound] = {
@@ -873,8 +913,8 @@ gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
       }
     }
 
-    const defaultG = currentConfig["r16"]?.gelombang ?? currentConfig["r8"]?.gelombang ?? Number(gelombang ?? category.gelombangAduan ?? 1);
-    const defaultSB = currentConfig["r16"]?.startBantalan ?? currentConfig["r8"]?.startBantalan ?? Number(startBantalan ?? category.startBantalanAduan ?? 1);
+    const defaultG = currentConfig["r32"]?.gelombang ?? currentConfig["r16"]?.gelombang ?? currentConfig["r8"]?.gelombang ?? currentConfig["r4"]?.gelombang ?? currentConfig["final"]?.gelombang ?? Number(gelombang ?? category.gelombangAduan ?? 1);
+    const defaultSB = currentConfig["r32"]?.startBantalan ?? currentConfig["r16"]?.startBantalan ?? currentConfig["r8"]?.startBantalan ?? currentConfig["r4"]?.startBantalan ?? currentConfig["final"]?.startBantalan ?? Number(startBantalan ?? category.startBantalanAduan ?? 1);
 
     await db
       .update(eventCategories)
@@ -898,6 +938,7 @@ gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
     notifyViewerRealtime(category.slug);
 
     const roundTitleMap: Record<string, string> = {
+      r32: "Babak 1/16 (32 Besar)",
       r16: "Babak 1/8 (16 Besar)",
       r8: "Perempat Final (8 Besar)",
       r4: "Semifinal",
