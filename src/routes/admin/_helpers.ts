@@ -38,8 +38,7 @@ export function isUUID(str: string): boolean {
 }
 
 export function notifyViewerRealtime(categorySlug?: string | null) {
-  if (!categorySlug) return;
-  invalidateViewerCache(categorySlug);
+  invalidateViewerCache(categorySlug || undefined);
   const socketUrl = process.env.SOCKET_URL || "http://localhost:3002";
   fetch(`${socketUrl}/clear-cache`, {
     method: "POST",
@@ -47,12 +46,13 @@ export function notifyViewerRealtime(categorySlug?: string | null) {
       "Content-Type": "application/json",
       "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
     },
-    body: JSON.stringify({ kategori: categorySlug }),
+    body: JSON.stringify({ kategori: categorySlug || "ALL" }),
   }).catch(() => {});
 }
 
 export async function notifySocketLiveScore(kategoriSlug?: string) {
   try {
+    invalidateViewerCache(kategoriSlug);
     const socketUrl = process.env.SOCKET_URL || process.env.INTERNAL_SOCKET_URL || "http://localhost:3002";
     await fetch(`${socketUrl}/clear-cache`, {
       method: "POST",

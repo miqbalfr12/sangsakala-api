@@ -369,9 +369,8 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       return list;
     };
 
-    const isU9 = (category.slug || "").toLowerCase().includes("u9") || (category.name || "").toLowerCase().includes("u9");
-    const effectiveShowEliminasi = !isU9 && (category.isEliminasiLocked === false || Boolean(category.showEliminasi));
-    const effectiveShowAduan = !isU9 && (category.isAduanLocked === false || Boolean(category.showAduan));
+    const effectiveShowEliminasi = Boolean(category.showEliminasi);
+    const effectiveShowAduan = Boolean(category.showAduan);
 
     const parsedPesertaData = buildPesertaDataList(kualRankList, "KUALIFIKASI", numRambahanKual, numArrowsKual);
 
@@ -803,14 +802,13 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         quotaAduan,
       },
       categories: allCategories.map((c) => {
-        const isCU9 = (c.slug || "").toLowerCase().includes("u9") || (c.name || "").toLowerCase().includes("u9");
         return {
           id: c.id,
           slug: c.slug,
           name: c.name,
           showKualifikasi: Boolean(c.showKualifikasi),
-          showEliminasi: !isCU9 && c.isEliminasiLocked === false && Boolean(c.showEliminasi),
-          showAduan: !isCU9 && c.isAduanLocked === false && Boolean(c.showAduan),
+          showEliminasi: Boolean(c.showEliminasi),
+          showAduan: Boolean(c.showAduan),
           participantCount: catCountMap.get(c.id) || 0,
         };
       }),

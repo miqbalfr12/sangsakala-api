@@ -186,6 +186,18 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
       rankMap.set(r.participantId, entry);
     }
 
+    // Helper roundKey extractor
+    function getRoundKey(roundStr: string): "r16" | "r8" | "r4" | "r2" | "final" | "j3" | "other" {
+      const s = (roundStr || "").toLowerCase();
+      if (s.includes("1/16") || s.includes("32")) return "r16";
+      if (s.includes("1/8") || s.includes("16")) return "r8";
+      if (s.includes("1/4") || s.includes("quarter") || s.includes("qf") || s.includes("perempat")) return "r4";
+      if (s.includes("1/2") || s.includes("semi") || s.includes("sf")) return "r2";
+      if (s.includes("juara 3") || s.includes("bronze") || s.includes("j3") || s.includes("ketiga")) return "j3";
+      if (s.includes("final") || s.includes("emas") || s.includes("gold")) return "final";
+      return "other";
+    }
+
     // 4. Ambil skor per rambahan dari scoreRecords & foto antrean runner
     const allScoreRecords = await db.query.scoreRecords.findMany({
       where: eq(scoreRecords.categoryId, category.id),
@@ -200,13 +212,9 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         elimRecords: any[];
       }
     >();
+    const aduanRecordsMap = new Map<string, any[]>(); // key: `${participantId}-${roundKey}` -> rec[]
+
     for (const sr of allScoreRecords) {
-      const entry = scoresMap.get(sr.participantId) || {
-        kualScores: [],
-        elimScores: [],
-        kualRecords: [],
-        elimRecords: [],
-      };
       const rec = {
         nomor: sr.rambahanNumber,
         arrows: sr.scores || [],
@@ -217,14 +225,36 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         photoUrl: sr.photoUrl || null,
         createdAt: sr.createdAt,
       };
-      if (sr.tahap?.toUpperCase() === "KUALIFIKASI") {
+      const upperTahap = (sr.tahap || "").toUpperCase();
+      if (upperTahap === "KUALIFIKASI") {
+        const entry = scoresMap.get(sr.participantId) || {
+          kualScores: [],
+          elimScores: [],
+          kualRecords: [],
+          elimRecords: [],
+        };
         entry.kualScores[sr.rambahanNumber - 1] = sr.total;
         entry.kualRecords.push(rec);
-      } else if (sr.tahap?.toUpperCase() === "ELIMINASI") {
+        scoresMap.set(sr.participantId, entry);
+      } else if (upperTahap === "ELIMINASI") {
+        const entry = scoresMap.get(sr.participantId) || {
+          kualScores: [],
+          elimScores: [],
+          kualRecords: [],
+          elimRecords: [],
+        };
         entry.elimScores[sr.rambahanNumber - 1] = sr.total;
         entry.elimRecords.push(rec);
+        scoresMap.set(sr.participantId, entry);
+      } else if (upperTahap.includes("ADUAN")) {
+        const rKey = getRoundKey(sr.tahap);
+        if (rKey !== "other") {
+          const mapKey = `${sr.participantId}-${rKey}`;
+          const list = aduanRecordsMap.get(mapKey) || [];
+          list.push(rec);
+          aduanRecordsMap.set(mapKey, list);
+        }
       }
-      scoresMap.set(sr.participantId, entry);
     }
 
     const categoryQueues = await db.query.scoreQueue.findMany({
@@ -248,17 +278,6 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         })
       : [];
 
-    function getRoundKey(roundStr: string): "r16" | "r8" | "r4" | "r2" | "final" | "j3" | "other" {
-      const s = (roundStr || "").toLowerCase();
-      if (s.includes("1/16") || s.includes("32")) return "r16";
-      if (s.includes("1/8") || s.includes("16")) return "r8";
-      if (s.includes("1/4") || s.includes("quarter") || s.includes("qf") || s.includes("perempat")) return "r4";
-      if (s.includes("1/2") || s.includes("semi") || s.includes("sf")) return "r2";
-      if (s.includes("juara 3") || s.includes("bronze") || s.includes("j3") || s.includes("ketiga")) return "j3";
-      if (s.includes("final") || s.includes("emas") || s.includes("gold")) return "final";
-      return "other";
-    }
-
     interface ParticipantAduanInfo {
       seed: number | null;
       rounds: {
@@ -268,11 +287,40 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         r2: string;
         finalJ3: string;
       };
+      roundDetails: Record<
+        string,
+        {
+          matchId: string;
+          matchNumber: number;
+          roundTitle: string;
+          roundKey: string;
+          slotLabel?: string;
+          gelombang?: number;
+          bantalan?: number;
+          targetFace?: string;
+          status: string;
+          myScore: number | null;
+          oppScore: number | null;
+          shootoffScore?: string | null;
+          oppShootoffScore?: string | null;
+          isWinner: boolean;
+          opponent: {
+            id: string;
+            name: string;
+            uniqueId?: string;
+            kontingen?: string;
+            gbt?: string;
+          } | null;
+          rambahans: any[];
+          oppRambahans: any[];
+        }
+      >;
       highestRound: string;
       result: string;
     }
 
     const aduanMap = new Map<string, ParticipantAduanInfo>();
+    const pCatMap = new Map(pCats.map((pc) => [pc.participantId, pc]));
 
     for (const m of matches) {
       const roundKey = getRoundKey(m.round);
@@ -283,6 +331,7 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
           info = {
             seed: null,
             rounds: { r16: "-", r8: "-", r4: "-", r2: "-", finalJ3: "-" },
+            roundDetails: {},
             highestRound: m.round,
             result: "-",
           };
@@ -294,6 +343,12 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         const myScore = isA ? m.scoreA : m.scoreB;
         const oppScore = isA ? m.scoreB : m.scoreA;
         const isWinner = m.winnerId === pId;
+        const oppId = isA ? m.participantBId : m.participantAId;
+        const oppP = oppId ? partMap.get(oppId) : null;
+        const oppPC = oppId ? pCatMap.get(oppId) : null;
+
+        const myRambahans = aduanRecordsMap.get(`${pId}-${roundKey}`) || [];
+        const oppRambahans = oppId ? (aduanRecordsMap.get(`${oppId}-${roundKey}`) || []) : [];
 
         let statusText = "-";
         if (m.status === "BYE") {
@@ -305,7 +360,7 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         } else if (m.status === "ONGOING") {
           statusText = myScore !== null ? `${myScore} (Tanding)` : "Tanding";
         } else {
-          statusText = "Jadwal";
+          statusText = oppP ? `vs ${oppP.name.split(" ")[0]}` : "Jadwal";
         }
 
         if (roundKey === "r16") info.rounds.r16 = statusText;
@@ -322,6 +377,37 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
           if (m.status === "DONE") {
             info.result = isWinner ? "Juara 3 🥉 (Perunggu)" : "Peringkat 4";
           }
+        }
+
+        const detailObj = {
+          matchId: m.id,
+          matchNumber: m.matchNumber,
+          roundTitle: m.round,
+          roundKey,
+          slotLabel: m.slotLabel || undefined,
+          gelombang: m.gelombang || undefined,
+          bantalan: m.bantalan || undefined,
+          targetFace: isA ? m.targetFaceA || "A" : m.targetFaceB || "B",
+          status: m.status || "PENDING",
+          myScore,
+          oppScore,
+          shootoffScore: isA ? m.shootoffScoreA : m.shootoffScoreB,
+          oppShootoffScore: isA ? m.shootoffScoreB : m.shootoffScoreA,
+          isWinner,
+          opponent: oppP ? {
+            id: oppP.id,
+            name: oppP.name,
+            uniqueId: oppP.uniqueId || undefined,
+            kontingen: oppP.kontingen || undefined,
+            gbt: oppPC?.gbtAduanLabel || oppPC?.gbtKualLabel || "-",
+          } : null,
+          rambahans: myRambahans,
+          oppRambahans: oppRambahans,
+        };
+
+        info.roundDetails[roundKey] = detailObj;
+        if (roundKey === "final" || roundKey === "j3") {
+          info.roundDetails["finalJ3"] = detailObj;
         }
       };
 
@@ -399,6 +485,7 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
           finalJ3: pAduan?.rounds.finalJ3 || "-",
           highestRound: pAduan?.highestRound || "-",
           result: pAduan?.result || "-",
+          roundDetails: pAduan?.roundDetails || {},
         },
       };
     });
@@ -418,6 +505,8 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         arrowKualifikasi: category.arrowKualifikasi || 9,
         rambahanEliminasi: category.rambahanEliminasi || 2,
         arrowEliminasi: category.arrowEliminasi || 6,
+        rambahanAduan: category.rambahanAduan || 2,
+        arrowAduan: category.arrowAduan || 6,
         quotaEliminasi: category.quotaEliminasi || 32,
         quotaAduan: category.quotaAduan || 16,
         penilaianAduan: category.penilaianAduan || "Akumulasi Total Skor",
@@ -550,8 +639,14 @@ gbtKualifikasiRouter.patch("/categories/:id/settings", async (c) => {
 
     // Visibilitas & Direct Stage Control
     if (body.showKualifikasi !== undefined) updateData.showKualifikasi = Boolean(body.showKualifikasi);
-    if (body.showEliminasi !== undefined) updateData.showEliminasi = Boolean(body.showEliminasi);
-    if (body.showAduan !== undefined) updateData.showAduan = Boolean(body.showAduan);
+    if (body.showEliminasi !== undefined) {
+      updateData.showEliminasi = Boolean(body.showEliminasi);
+      updateData.isEliminasiLocked = !updateData.showEliminasi;
+    }
+    if (body.showAduan !== undefined) {
+      updateData.showAduan = Boolean(body.showAduan);
+      updateData.isAduanLocked = !updateData.showAduan;
+    }
     if (body.isEliminasiDirect !== undefined) updateData.isEliminasiDirect = Boolean(body.isEliminasiDirect);
     if (body.isAduanDirect !== undefined) updateData.isAduanDirect = Boolean(body.isAduanDirect);
 
@@ -568,6 +663,10 @@ gbtKualifikasiRouter.patch("/categories/:id/settings", async (c) => {
     if (body.autoRepack && !updated.isOfficial) {
       await autoPackCategoryGBT(updated.id);
     }
+
+    // Invalidate API cache & beritahu socket server
+    notifyViewerRealtime(updated.slug);
+    notifySocketLiveScore(updated.slug);
 
     return c.json({
       success: true,

@@ -161,17 +161,13 @@ stagesRouter.get("/stages", async (c) => {
       const stagesMap: Record<string, any> = {};
       const sanitizedList = sortCategoriesCanonical(
         list.map((item) => {
-          const isU9 = (item.slug || "").toLowerCase().includes("u9") || (item.name || "").toLowerCase().includes("u9");
-          const effectiveShowEliminasi = !isU9 && item.isEliminasiLocked === false && Boolean(item.showEliminasi);
-          const effectiveShowAduan = !isU9 && item.isAduanLocked === false && Boolean(item.showAduan);
-
           const resItem = {
             id: item.id,
             slug: item.slug,
             name: item.name,
             showKualifikasi: Boolean(item.showKualifikasi),
-            showEliminasi: effectiveShowEliminasi,
-            showAduan: effectiveShowAduan,
+            showEliminasi: Boolean(item.showEliminasi),
+            showAduan: Boolean(item.showAduan),
           };
           stagesMap[item.slug] = resItem;
           return resItem;
@@ -203,10 +199,6 @@ stagesRouter.get("/stages/:slug", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    const isU9 = (category.slug || "").toLowerCase().includes("u9") || (category.name || "").toLowerCase().includes("u9");
-    const effectiveShowEliminasi = !isU9 && category.isEliminasiLocked === false && Boolean(category.showEliminasi);
-    const effectiveShowAduan = !isU9 && category.isAduanLocked === false && Boolean(category.showAduan);
-
     return c.json({
       success: true,
       category: {
@@ -214,8 +206,8 @@ stagesRouter.get("/stages/:slug", async (c) => {
         slug: category.slug,
         name: category.name,
         showKualifikasi: Boolean(category.showKualifikasi),
-        showEliminasi: effectiveShowEliminasi,
-        showAduan: effectiveShowAduan,
+        showEliminasi: Boolean(category.showEliminasi),
+        showAduan: Boolean(category.showAduan),
       },
     });
   } catch (error: any) {

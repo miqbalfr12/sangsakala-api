@@ -104,7 +104,14 @@ stagesRouter.patch("/stages/:id", async (c) => {
       return c.json({ success: false, message: "Validasi gagal", errors: parseResult.error.format() }, 400);
     }
 
-    const updateData = parseResult.data;
+    const updateData: any = { ...parseResult.data };
+    if (updateData.showEliminasi !== undefined) {
+      updateData.isEliminasiLocked = !updateData.showEliminasi;
+    }
+    if (updateData.showAduan !== undefined) {
+      updateData.isAduanLocked = !updateData.showAduan;
+    }
+
     if (Object.keys(updateData).length === 0) {
       return c.json({ success: false, message: "Tidak ada field yang diubah" }, 400);
     }
@@ -119,7 +126,8 @@ stagesRouter.patch("/stages/:id", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    // Beritahu socket server agar live viewer me-refresh stage tab
+    // Beritahu socket server agar live viewer me-refresh stage tab & bersihkan cache
+    notifyViewerRealtime(updatedCat.slug);
     notifySocketLiveScore(updatedCat.slug);
 
     // Audit Trail
@@ -184,30 +192,31 @@ stagesRouter.post("/stages/batch", async (c) => {
         msg = "Seluruh tab Kualifikasi berhasil DIKUNCI (Menampilkan Daftar Peserta)";
         break;
       case "open_all_eliminasi":
-        updateSet = { showEliminasi: true };
+        updateSet = { showEliminasi: true, isEliminasiLocked: false };
         msg = "Seluruh tab Eliminasi berhasil DIBUKA";
         break;
       case "close_all_eliminasi":
-        updateSet = { showEliminasi: false };
+        updateSet = { showEliminasi: false, isEliminasiLocked: true };
         msg = "Seluruh tab Eliminasi berhasil DIKUNCI";
         break;
       case "open_all_aduan":
-        updateSet = { showAduan: true };
+        updateSet = { showAduan: true, isAduanLocked: false };
         msg = "Seluruh tab Aduan (Bagan) berhasil DIBUKA";
         break;
       case "close_all_aduan":
-        updateSet = { showAduan: false };
+        updateSet = { showAduan: false, isAduanLocked: true };
         msg = "Seluruh tab Aduan (Bagan) berhasil DIKUNCI";
         break;
       case "reset_default":
-        updateSet = { showKualifikasi: false, showEliminasi: false, showAduan: false };
+        updateSet = { showKualifikasi: false, showEliminasi: false, showAduan: false, isEliminasiLocked: true, isAduanLocked: true };
         msg = "Tahapan turnamen berhasil direset ke Default (Semua Tab Dikunci / Menampilkan Daftar Peserta)";
         break;
     }
 
     await db.update(eventCategories).set(updateSet);
 
-    // Beritahu socket server agar live viewer me-refresh stage tab
+    // Beritahu socket server & bersihkan cache seluruh kategori
+    notifyViewerRealtime("ALL");
     notifySocketLiveScore("ALL");
 
     // Audit Trail

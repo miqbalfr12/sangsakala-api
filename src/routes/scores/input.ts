@@ -591,7 +591,10 @@ inputRouter.post("/input", async (c) => {
       const activeMatch = await db.query.aduanMatches.findFirst({
         where: and(
           eq(aduanMatches.categoryId, category.id),
-          eq(aduanMatches.round, aduanRoundName),
+          or(
+            eq(aduanMatches.round, aduanRoundName),
+            ilike(aduanMatches.round, `%${aduanRoundName}%`)
+          ),
           or(
             eq(aduanMatches.participantAId, participant.id),
             eq(aduanMatches.participantBId, participant.id)
