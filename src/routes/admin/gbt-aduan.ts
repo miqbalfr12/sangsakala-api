@@ -584,19 +584,72 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
 
     const buttCollisions: any[] = [];
 
+    // 🚀 Ambil data riil jumlah atlet per kategori untuk akurasi bentrok fisik di denah lapangan
+    const partCatCounts = await db
+      .select({
+        categoryId: participantCategories.categoryId,
+        total: sql<number>`count(*)`,
+        lunas: sql<number>`count(*) filter (where ${participantCategories.paymentStatus} = 'LUNAS')`,
+        passedElim: sql<number>`count(*) filter (where ${participantCategories.isPassEliminasi} = true)`,
+      })
+      .from(participantCategories)
+      .groupBy(participantCategories.categoryId);
+
+    const pCatCountMap = new Map(
+      partCatCounts.map((r) => [
+        r.categoryId,
+        {
+          total: Number(r.total || 0),
+          lunas: Number(r.lunas || 0),
+          passedElim: Number(r.passedElim || 0),
+        },
+      ])
+    );
+
+    const rankCounts = await db
+      .select({
+        categoryId: rankings.categoryId,
+        total: sql<number>`count(*)`,
+      })
+      .from(rankings)
+      .where(and(eq(rankings.tahap, "KUALIFIKASI"), eq(rankings.eventId, category.eventId)))
+      .groupBy(rankings.categoryId);
+
+    const rankCountMap = new Map(
+      rankCounts.map((r) => [r.categoryId, Number(r.total || 0)])
+    );
+
+    const getRealCategoryAthletes = (cat: any, requestedQuota: number): number => {
+      const pcInfo = pCatCountMap.get(cat.id) || { total: 0, lunas: 0, passedElim: 0 };
+      const kualCount = rankCountMap.get(cat.id) || 0;
+
+      if (pcInfo.passedElim > 0) {
+        return Math.min(pcInfo.passedElim, requestedQuota);
+      }
+      if (kualCount > 0) {
+        return Math.min(kualCount, requestedQuota);
+      }
+      if (pcInfo.lunas > 0) {
+        return Math.min(pcInfo.lunas, requestedQuota);
+      }
+      return Math.min(pcInfo.total, requestedQuota);
+    };
+
     for (const oc of otherCategories) {
       if (isExcludedCategory(oc)) continue;
 
       const ocRoundsConfig = (oc.aduanRoundsConfig as Record<string, { gelombang: number; startBantalan: number }>) || {};
       const ocQuota = [2, 4, 8, 32].includes(Number(oc.quotaAduan)) ? Number(oc.quotaAduan) : 16;
       const ocAvailableRounds = getAduanAvailableRounds(ocQuota);
+      const realAduanAthletes = getRealCategoryAthletes(oc, ocQuota);
 
       for (const r of ocAvailableRounds) {
         const rG = ocRoundsConfig[r.id]?.gelombang ?? (oc.gelombangAduan || 1);
         const rStart = ocRoundsConfig[r.id]?.startBantalan ?? (oc.startBantalanAduan || 1);
-        const rEnd = rStart + r.count - 1;
+        const actualButts = realAduanAthletes > 0 ? Math.min(r.count, Math.ceil(realAduanAthletes / 2)) : 0;
+        const rEnd = rStart + actualButts - 1;
 
-        if (rG === currentGelombang) {
+        if (actualButts > 0 && rG === currentGelombang) {
           waveCategories.push({
             id: oc.id,
             name: `${oc.name} (${r.title})`,
@@ -604,7 +657,7 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
             stage: "ADUAN",
             startBantalan: rStart,
             endBantalan: rEnd,
-            buttsCount: r.count,
+            buttsCount: actualButts,
             color: isGenderPutri(oc.name, oc.slug)
               ? "bg-pink-600 text-white border-pink-700"
               : "bg-sky-600 text-white border-sky-700",
@@ -614,22 +667,26 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
 
       if ((oc.gelombangEliminasi || 1) === currentGelombang) {
         const elimQuota = Number(oc.kuotaEliminasi) || 32;
-        const elimButts = Math.ceil(elimQuota / (Number(oc.targetPerBantalanEliminasi) || 2));
-        const elimStart = oc.startBantalanEliminasi || 1;
-        const elimEnd = elimStart + elimButts - 1;
+        const realAthletes = getRealCategoryAthletes(oc, elimQuota);
+        const elimButts = realAthletes > 0 ? Math.ceil(realAthletes / (Number(oc.targetPerBantalanEliminasi) || 2)) : 0;
 
-        waveCategories.push({
-          id: oc.id,
-          name: `${oc.name} (Eliminasi)`,
-          slug: oc.slug,
-          stage: "ELIMINASI",
-          startBantalan: elimStart,
-          endBantalan: elimEnd,
-          buttsCount: elimButts,
-          color: isGenderPutri(oc.name, oc.slug)
-            ? "bg-pink-600 text-white border-pink-700"
-            : "bg-sky-600 text-white border-sky-700",
-        });
+        if (elimButts > 0) {
+          const elimStart = oc.startBantalanEliminasi || 1;
+          const elimEnd = elimStart + elimButts - 1;
+
+          waveCategories.push({
+            id: oc.id,
+            name: `${oc.name} (Eliminasi)`,
+            slug: oc.slug,
+            stage: "ELIMINASI",
+            startBantalan: elimStart,
+            endBantalan: elimEnd,
+            buttsCount: elimButts,
+            color: isGenderPutri(oc.name, oc.slug)
+              ? "bg-pink-600 text-white border-pink-700"
+              : "bg-sky-600 text-white border-sky-700",
+          });
+        }
       }
     }
 
