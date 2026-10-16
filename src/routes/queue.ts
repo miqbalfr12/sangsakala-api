@@ -234,15 +234,41 @@ queueRouter.post("/upload", async (c) => {
       queueItem = newItem;
     }
 
-    // Beritahu Socket Server untuk pre-warm & refresh cache realtime
-    const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
+    // Beritahu Socket Server untuk pre-warm & refresh antrean & livescore secara realtime
+    const socketUrl = process.env.SOCKET_URL || process.env.INTERNAL_SOCKET_URL || "http://localhost:3002";
+    const queuePayload = {
+      isQueueUpdate: true,
+      action: isSuperseded ? "update" : "new",
+      superseded: isSuperseded,
+      queueId: queueItem.id,
+      idPeserta: data.idPeserta,
+      namaPeserta: data.namaPeserta,
+      kategori: data.kategori,
+      tahapan: data.tahapan,
+      targetRambahan: data.targetRambahan,
+      runnerName: finalRunnerName,
+      photoUrl: savedFile.relativeUrl,
+      arrowCount: data.arrowCount,
+      eventSlug: event.slug,
+      timestamp: new Date().toISOString(),
+    };
+
+    fetch(`${socketUrl}/notify-queue`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
+      },
+      body: JSON.stringify(queuePayload),
+    }).catch(() => {});
+
     fetch(`${socketUrl}/clear-cache`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
       },
-      body: JSON.stringify({ kategori: data.kategori }),
+      body: JSON.stringify(queuePayload),
     }).catch(() => {});
 
     // Audit Log Upload Runner
@@ -494,14 +520,22 @@ queueRouter.post("/:id/skip", async (c) => {
     });
 
     // Beritahu Socket Server untuk refresh antrean
-    const socketUrl = process.env.SOCKET_URL || "https://socket.sangsakala.com";
+    const socketUrl = process.env.SOCKET_URL || process.env.INTERNAL_SOCKET_URL || "http://localhost:3002";
+    fetch(`${socketUrl}/notify-queue`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
+      },
+      body: JSON.stringify({ isQueueUpdate: true, action: "skip", queueId }),
+    }).catch(() => {});
     fetch(`${socketUrl}/clear-cache`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-socket-secret": process.env.SOCKET_SECRET || "SANGSAKALA_SECRET",
       },
-      body: JSON.stringify({ kategori: "all" }),
+      body: JSON.stringify({ kategori: "all", isQueueUpdate: true, queueId }),
     }).catch(() => {});
 
     return c.json({
