@@ -493,6 +493,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
 
       for (const m of matches) {
         const vMatch = virtualMatchMap.get(m.matchNumber);
+        if (!vMatch) continue; // Skip obsolete matches that do not belong to current quotaAduan
         
         // pA from virtualMatch ALWAYS prefers database IF EXISTS, but dynamically falls back to previous winner!
         const pA_id = vMatch?.participantA?.id || m.participantAId;
@@ -501,15 +502,11 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         const pA = pA_id ? partMap.get(pA_id) : null;
         const pB = pB_id ? partMap.get(pB_id) : null;
 
-        const rLower = (m.round || "").toLowerCase();
-        const isJuara3 = rLower.includes("juara 3") || rLower.includes("bronze") || rLower.includes("j3");
+        const canonicalRound = vMatch.round || m.round;
+        const rLower = (canonicalRound || "").toLowerCase();
+        const isJuara3 = baganSize > 2 && (vMatch.roundKey === "j3" || rLower.includes("juara 3") || rLower.includes("bronze") || rLower.includes("j3"));
 
-        let roundKey = "r16";
-        if (rLower.includes("1/16") || rLower.includes("32")) roundKey = "r32";
-        else if (rLower.includes("1/8") || rLower.includes("16 besar")) roundKey = "r16";
-        else if (rLower.includes("perempat") || rLower.includes("quarter") || rLower.includes("8 besar") || rLower.includes("1/4")) roundKey = "r8";
-        else if (rLower.includes("semi") || rLower.includes("4 besar") || rLower.includes("1/2")) roundKey = "r4";
-        else if (rLower.includes("final") || isJuara3) roundKey = "final";
+        let roundKey = vMatch.roundKey || "final";
 
         const aduanRoundsConfig = (category.aduanRoundsConfig as Record<string, any>) || {};
         const isThisRoundPublished = Boolean(
@@ -549,7 +546,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
               fotoUrl: pA ? pA.fotoUrl || null : null,
               fotoCutoutUrl: pA ? pA.fotoCutoutUrl || null : null,
               totalScore: m.scoreA !== null && m.scoreA !== undefined ? m.scoreA.toString() : (pA ? "0" : "-"),
-              details: buildAduanDetails(m.participantAId, m.shootoffScoreA, m.round),
+              details: buildAduanDetails(m.participantAId, m.shootoffScoreA, canonicalRound),
               isWinner: Boolean(m.winnerId && m.winnerId === m.participantAId),
             },
             {
@@ -560,7 +557,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
               fotoUrl: pB ? pB.fotoUrl || null : null,
               fotoCutoutUrl: pB ? pB.fotoCutoutUrl || null : null,
               totalScore: m.scoreB !== null && m.scoreB !== undefined ? m.scoreB.toString() : (pB ? "0" : "-"),
-              details: buildAduanDetails(m.participantBId, m.shootoffScoreB, m.round),
+              details: buildAduanDetails(m.participantBId, m.shootoffScoreB, canonicalRound),
               isWinner: Boolean(m.winnerId && m.winnerId === m.participantBId),
             },
           ],
@@ -574,9 +571,9 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
             juara3Kontingen = winP?.kontingen || "";
           }
         } else {
-          const list = roundMap.get(m.round) || [];
+          const list = roundMap.get(canonicalRound) || [];
           list.push(matchObj);
-          roundMap.set(m.round, list);
+          roundMap.set(canonicalRound, list);
 
           if (rLower.includes("final") && m.status === "DONE" && m.winnerId) {
             const winP = partMap.get(m.winnerId);
@@ -590,21 +587,44 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         }
       }
 
-      const rounds = Array.from(roundMap.entries()).map(([title, matches]) => ({
-        title,
-        matches,
-      }));
+      // Pastikan Bagan 2 (Final Langsung) tidak memiliki Juara 3
+      if (baganSize === 2) {
+        juara3Match = null;
+      }
+
+      // Urutkan rounds sesuai kanonikal virtualPlan
+      const orderedRounds: Array<{ title: string; matches: any[] }> = [];
+      const seenTitles = new Set<string>();
+
+      for (const vr of virtualPlan.rounds) {
+        if (vr.id === "j3") continue;
+        const matchesForRound = roundMap.get(vr.title);
+        if (matchesForRound && matchesForRound.length > 0) {
+          orderedRounds.push({
+            title: vr.title,
+            matches: matchesForRound,
+          });
+          seenTitles.add(vr.title);
+        }
+      }
+
+      // Fallback jika ada babak lain yang belum ter-cover di virtualPlan
+      for (const [title, matchesList] of roundMap.entries()) {
+        if (!seenTitles.has(title) && matchesList.length > 0) {
+          orderedRounds.push({ title, matches: matchesList });
+        }
+      }
 
       parsedAduanData = {
         baganSize: quotaAduan,
-        rounds,
-        juara3Match,
+        rounds: orderedRounds,
+        juara3Match: baganSize === 2 ? null : juara3Match,
         championName,
         championKontingen,
         juara2Name,
         juara2Kontingen,
-        juara3Name,
-        juara3Kontingen,
+        juara3Name: baganSize === 2 ? "" : juara3Name,
+        juara3Kontingen: baganSize === 2 ? "" : juara3Kontingen,
       };
     } else if (effectiveShowAduan) {
       // Belum ada record aduan_matches yang diinput/disimpan di DB:
@@ -714,7 +734,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         8: "Babak 1/8",
         4: "Perempat Final",
         2: "Semifinal",
-        1: "Final",
+        1: "Final Emas (Juara 1 & 2)",
       };
 
       let currentCount = baganSize / 2;

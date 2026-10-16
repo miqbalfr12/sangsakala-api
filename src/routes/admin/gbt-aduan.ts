@@ -216,7 +216,7 @@ function getAduanRoundIds(quota: number): string[] {
   return ["r16", "r8", "r4", "final"];
 }
 
-async function syncCategoryAduanMatches(
+export async function syncCategoryAduanMatches(
   category: any,
   gelombang: number,
   startBantalan: number,
@@ -336,6 +336,18 @@ async function syncCategoryAduanMatches(
         status: "PENDING",
       });
     }
+  }
+
+  // Bersihkan matches lama yang matchNumber-nya tidak ada dalam plan (misal quotaAduan diperkecil)
+  const validMatchNumbers = new Set(plan.matches.map((m) => m.matchNumber));
+  const obsoleteMatches = existingMatches.filter((em) => !validMatchNumbers.has(em.matchNumber));
+  if (obsoleteMatches.length > 0) {
+    await db.delete(aduanMatches).where(
+      and(
+        eq(aduanMatches.categoryId, category.id),
+        inArray(aduanMatches.id, obsoleteMatches.map((em) => em.id))
+      )
+    );
   }
 
   return plan;

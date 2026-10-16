@@ -25,6 +25,7 @@ import { sendWhatsAppMessage } from "../../lib/wabot";
 import { generateBroadcastMessage } from "../../lib/broadcastTemplates";
 import type { UserTokenPayload } from "../../lib/jwt";
 import { invalidateViewerCache } from "../scores";
+import { syncCategoryAduanMatches } from "./gbt-aduan";
 import {
   isUUID,
   notifyViewerRealtime,
@@ -663,6 +664,22 @@ gbtKualifikasiRouter.patch("/categories/:id/settings", async (c) => {
     if (body.autoRepack && !updated.isOfficial) {
       await autoPackCategoryGBT(updated.id);
     }
+
+    // Sinkronkan bagan aduan matches jika kuota atau konfigurasi aduan diubah
+    if (
+      body.quotaAduan !== undefined ||
+      body.startBantalanAduan !== undefined ||
+      body.gelombangAduan !== undefined
+    ) {
+      await syncCategoryAduanMatches(
+        updated,
+        updated.gelombangAduan || 1,
+        updated.startBantalanAduan || 1,
+        updated.quotaAduan || 16,
+        updated.aduanRoundsConfig as any
+      ).catch((err) => console.error("Auto sync aduan matches error:", err));
+    }
+
 
     // Invalidate API cache & beritahu socket server
     notifyViewerRealtime(updated.slug);
