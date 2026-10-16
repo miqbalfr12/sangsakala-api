@@ -307,18 +307,26 @@ export async function syncCategoryAduanMatches(
   for (const m of plan.matches) {
     const existing = existingMap.get(m.matchNumber);
     if (existing) {
+      const updateData: any = {
+        round: m.round,
+        slotLabel: m.slotLabel,
+        gelombang: m.gelombang,
+        bantalan: m.bantalan,
+        targetFaceA: m.targetFaceA,
+        targetFaceB: m.targetFaceB,
+        participantAId: m.participantA?.id ?? existing.participantAId,
+        participantBId: m.participantB?.id ?? existing.participantBId,
+      };
+      // Jika tipe ronde berubah (misal dari Semifinal ke Final Emas), reset skor pertandingan
+      if (existing.round !== m.round) {
+        updateData.scoreA = m.scoreA;
+        updateData.scoreB = m.scoreB;
+        updateData.winnerId = m.winnerId;
+        updateData.status = m.status;
+      }
       await db
         .update(aduanMatches)
-        .set({
-          round: m.round,
-          slotLabel: m.slotLabel,
-          gelombang: m.gelombang,
-          bantalan: m.bantalan,
-          targetFaceA: m.targetFaceA,
-          targetFaceB: m.targetFaceB,
-          participantAId: m.participantA?.id ?? existing.participantAId,
-          participantBId: m.participantB?.id ?? existing.participantBId,
-        })
+        .set(updateData)
         .where(eq(aduanMatches.id, existing.id));
     } else {
       await db.insert(aduanMatches).values({
@@ -443,9 +451,15 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       });
     }
 
-    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
+    const reqQuotaParam = c.req.query("quotaAduan") || c.req.query("kuota");
+    let requestedQuota = reqQuotaParam ? Number(reqQuotaParam) : undefined;
+    if (requestedQuota && ![2, 4, 8, 16, 32].includes(requestedQuota)) {
+      requestedQuota = undefined;
+    }
+
+    let quotaAduan = requestedQuota ?? ([2, 4, 8, 32].includes(Number(category.quotaAduan))
       ? Number(category.quotaAduan)
-      : 16;
+      : 16);
 
     const defaultGelombang = customGelombang ?? category.gelombangAduan ?? 1;
     const defaultStartBantalan = customStartBantalan ?? category.startBantalanAduan ?? 1;
@@ -521,6 +535,12 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
         soScore: r.shootoffScore ?? "-",
       };
     }).filter(Boolean);
+
+    // Auto-adaptasi: Jika kuota belum ditentukan secara eksplisit di query, dan jumlah atlet yang ada <= 2,
+    // maka bagan aduan otomatis disesuaikan menjadi Bagan 2 (Final Langsung Emas)
+    if (!requestedQuota && sourceParticipants.length > 0 && sourceParticipants.length <= 2 && quotaAduan > 2) {
+      quotaAduan = 2;
+    }
 
     const existingMatches = await db.query.aduanMatches.findMany({
       where: eq(aduanMatches.categoryId, category.id),
@@ -854,7 +874,7 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
 gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
   try {
     const body = await c.req.json();
-    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig } = body;
+    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig, quotaAduan: customQuotaAduan } = body;
 
     if (!categoryId) {
       return c.json({ success: false, message: "Parameter categoryId dibutuhkan" }, 400);
@@ -870,8 +890,9 @@ gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
-      ? Number(category.quotaAduan)
+    const inputQuota = customQuotaAduan ? Number(customQuotaAduan) : Number(category.quotaAduan);
+    const quotaAduan = [2, 4, 8, 32].includes(inputQuota)
+      ? inputQuota
       : 16;
 
     let currentConfig: Record<string, { gelombang: number; startBantalan: number; isPublished?: boolean }> =
@@ -940,7 +961,7 @@ gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
 gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
   try {
     const body = await c.req.json();
-    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig } = body;
+    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig, quotaAduan: customQuotaAduan } = body;
 
     const category = await db.query.eventCategories.findFirst({
       where: isUUID(categoryId)
@@ -952,8 +973,9 @@ gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
-      ? Number(category.quotaAduan)
+    const inputQuota = customQuotaAduan ? Number(customQuotaAduan) : Number(category.quotaAduan);
+    const quotaAduan = [2, 4, 8, 32].includes(inputQuota)
+      ? inputQuota
       : 16;
 
     let currentConfig: Record<string, { gelombang: number; startBantalan: number; isPublished?: boolean }> =
@@ -1215,17 +1237,26 @@ gbtAduanRouter.post('/gbt/aduan/release-juara/:categoryId', async (c) => {
     const matches = await db.query.aduanMatches.findMany({
       where: and(
         eq(aduanMatches.categoryId, category.id),
-        inArray(aduanMatches.matchNumber, [15, 16]),
         eq(aduanMatches.status, 'DONE')
       )
     });
 
     if (matches.length === 0) {
-      return c.json({ success: false, message: 'Belum ada pertandingan Final atau Perebutan Juara 3 yang selesai' }, 400);
+      return c.json({ success: false, message: 'Belum ada pertandingan Aduan yang selesai (Status DONE)' }, 400);
     }
 
-    const finalMatch = matches.find(m => m.matchNumber === 16);
-    const j3Match = matches.find(m => m.matchNumber === 15);
+    // Cari pertandingan Final Emas & Perebutan Juara 3 secara dinamis berdasarkan nama babak
+    const finalMatch = matches.find(m => 
+      m.roundKey === "final" || (m.round && m.round.toLowerCase().includes("final emas")) || (m.round && m.round.toLowerCase().includes("juara 1 & 2"))
+    ) || matches.find(m => m.round && m.round.toLowerCase().includes("final"));
+
+    const j3Match = matches.find(m => 
+      m.roundKey === "j3" || (m.round && m.round.toLowerCase().includes("juara 3"))
+    );
+
+    if (!finalMatch && !j3Match) {
+      return c.json({ success: false, message: 'Belum ada pertandingan Final atau Perebutan Juara 3 yang berstatus DONE' }, 400);
+    }
 
     let juara1Id = null;
     let juara2Id = null;

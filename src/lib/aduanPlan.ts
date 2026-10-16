@@ -630,6 +630,9 @@ export function buildAduanRoundsPlan(
     const pA = sourceParticipants[0] || null;
     const pB = sourceParticipants[1] || null;
 
+    // Pastikan ex1 benar-benar pertandingan Final Emas (bukan bekas Semifinal dari bagan 4/8/16/32)
+    const isExFinal = ex1 && (ex1.roundKey === "final" || (ex1.round && ex1.round.toLowerCase().includes("final emas")));
+
     const m1: AduanMatchPlan = {
       matchNumber: 1,
       round: "Final Emas (Juara 1 & 2)",
@@ -645,10 +648,10 @@ export function buildAduanRoundsPlan(
       feederB: "Seed #2",
       participantA: pA ? { id: pA.id, name: pA.name, kontingen: pA.kontingen, uniqueId: pA.uniqueId, score: (pA as any).score, soScore: (pA as any).soScore } : null,
       participantB: pB ? { id: pB.id, name: pB.name, kontingen: pB.kontingen, uniqueId: pB.uniqueId, score: (pB as any).score, soScore: (pB as any).soScore } : null,
-      scoreA: ex1?.scoreA ?? null,
-      scoreB: ex1?.scoreB ?? null,
-      winnerId: ex1?.winnerId ?? null,
-      status: ex1?.status ?? "PENDING",
+      scoreA: isExFinal ? (ex1?.scoreA ?? null) : null,
+      scoreB: isExFinal ? (ex1?.scoreB ?? null) : null,
+      winnerId: isExFinal ? (ex1?.winnerId ?? null) : null,
+      status: isExFinal ? (ex1?.status ?? "PENDING") : "PENDING",
     };
 
     allMatches.push(m1);
