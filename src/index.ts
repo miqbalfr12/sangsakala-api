@@ -50,6 +50,7 @@ import { adminRouter } from "./routes/admin";
 import { removebgRouter } from "./routes/admin/removebg";
 import { registerRouter } from "./routes/register";
 import { ktaRouter } from "./routes/kta";
+import { getActiveEvent, isUUID } from "./routes/admin/_helpers";
 import { logger, paymentLogger } from "./utils/logger";
 import pkg from "../package.json";
 
@@ -170,28 +171,56 @@ app.get("/versions", async (c) => {
   });
 });
 
+// Helper to resolve event for public endpoints
+async function resolvePublicEvent(c: any) {
+  const eventParam = c.req.query("event") || c.req.query("eventSlug") || c.req.header("x-event-slug");
+  const reqHost = c.req.header("x-forwarded-host") || c.req.header("host") || "";
+  const reqReferer = c.req.header("referer") || "";
+
+  let resolvedSlug = eventParam;
+  if (!resolvedSlug && (reqHost || reqReferer)) {
+    const targetStr = `${reqHost} ${reqReferer}`.toLowerCase();
+    if (targetStr.includes("selekcab") || targetStr.includes("scoring-day") || targetStr.includes("sdsg")) {
+      resolvedSlug = "scoring-day-selekcab-garut-2026";
+    } else if (targetStr.includes("indonesia-horsebow-competition") || targetStr.includes("ihc")) {
+      resolvedSlug = "indonesia-horsebow-competition-2026";
+    }
+  }
+
+  let event = null;
+  if (resolvedSlug && resolvedSlug !== "ALL") {
+    const isEvUuid = isUUID(resolvedSlug);
+    event = await db.query.events.findFirst({
+      where: isEvUuid ? eq(events.id, resolvedSlug) : eq(events.slug, resolvedSlug.trim()),
+    });
+  }
+
+  if (!event) {
+    event = await getActiveEvent();
+  }
+  return event;
+}
+
 // Public Maintenance Status Check
 app.get("/public/maintenance", async (c) => {
   try {
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, "indonesia-horsebow-competition-2026"),
-    });
+    const event = await resolvePublicEvent(c);
 
     const config = (event?.config as any) || {};
     const maintenance = config.maintenance || {
       enabled: false,
-      message: "Kami sedang melakukan optimalisasi sistem dan persiapan data untuk Indonesia Horsebow Competition 2026 agar performa maksimal.",
+      message: "Kami sedang melakukan optimalisasi sistem dan persiapan data agar performa maksimal.",
       estimatedEndTime: "03:00 WIB",
       bypassKey: "ihc2026-vip",
     };
 
-    return c.json({ success: true, maintenance });
+    return c.json({ success: true, maintenance, eventSlug: event?.slug });
   } catch (err: any) {
     return c.json({
       success: true,
       maintenance: {
         enabled: false,
-        message: "Kami sedang melakukan optimalisasi sistem dan persiapan data untuk Indonesia Horsebow Competition 2026 agar performa maksimal.",
+        message: "Kami sedang melakukan optimalisasi sistem dan persiapan data agar performa maksimal.",
         estimatedEndTime: "03:00 WIB",
         bypassKey: "ihc2026-vip",
       },
@@ -202,9 +231,7 @@ app.get("/public/maintenance", async (c) => {
 // Public Timeline Endpoint
 app.get("/public/timeline", async (c) => {
   try {
-    const event = await db.query.events.findFirst({
-      where: eq(events.slug, "indonesia-horsebow-competition-2026"),
-    });
+    const event = await resolvePublicEvent(c);
 
     const config = (event?.config as any) || {};
     let timeline = config.timeline;
