@@ -180,6 +180,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         : (gel !== "-" && ban !== "-" ? `${gel}-${ban}` : "-");
       return {
         originalIndex: idx,
+        uniqueId: p?.uniqueId || "",
         noUrut: (globalOrderMap.get(pc.participantId) || idx + 1).toString(),
         nama: p?.name || "-",
         kontingen: p?.kontingen || "-",
@@ -310,6 +311,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
 
         return {
           participantId: pc.participantId,
+          uniqueId: p?.uniqueId || "",
           noUrut: globalNoUrut,
           originalIndex: globalNoUrut,
           gelombang: gel,

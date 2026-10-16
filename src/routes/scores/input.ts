@@ -429,9 +429,15 @@ inputRouter.post("/input", async (c) => {
       return c.json({ success: false, message: `Kategori "${data.kategori}" tidak ditemukan` }, 404);
     }
 
-    // Cari Peserta khusus di event ini
+    // Cari Peserta khusus di event ini (mendukung uniqueId seperti P-AB3RLA ataupun UUID participantId)
+    const isIdUuid = isUUID(data.idPeserta);
     let participant = await db.query.participants.findFirst({
-      where: and(eq(participants.uniqueId, data.idPeserta), eq(participants.eventId, event.id)),
+      where: and(
+        isIdUuid
+          ? or(eq(participants.id, data.idPeserta), eq(participants.uniqueId, data.idPeserta))
+          : eq(participants.uniqueId, data.idPeserta),
+        eq(participants.eventId, event.id)
+      ),
     });
     if (!participant) {
       return c.json({ success: false, message: `Peserta "${data.idPeserta}" tidak ditemukan pada event ini` }, 404);
