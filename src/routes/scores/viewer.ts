@@ -409,6 +409,24 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
     });
 
     const quotaAduan = category.quotaAduan || 16;
+    const baganSize = [2, 4, 8, 32].includes(quotaAduan) ? quotaAduan : 16;
+
+    const isElimDirect = Boolean(category.isEliminasiDirect);
+    const qualifiedElimPCats = pCats.filter((pc) => pc.isPassEliminasi);
+    const minExpectedAduan = Math.min(pCats.length, quotaAduan);
+    const sourceList = isElimDirect
+      ? (kualRankList.length > 0
+          ? kualRankList.map((r) => partMap.get(r.participantId))
+          : pCats.map((pc) => partMap.get(pc.participantId)))
+      : (elimRankList.length > 0
+          ? elimRankList.map((r) => partMap.get(r.participantId))
+          : (kualRankList.length > 0
+              ? kualRankList.map((r) => partMap.get(r.participantId))
+              : (qualifiedElimPCats.length >= minExpectedAduan && minExpectedAduan > 0
+                  ? qualifiedElimPCats.map((pc) => partMap.get(pc.participantId))
+                  : pCats.map((pc) => partMap.get(pc.participantId)))));
+
+    const sourceParticipants = sourceList.filter(Boolean);
 
     if (matches.length > 0) {
       const roundMap = new Map<string, any[]>();
@@ -452,10 +470,9 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         ],
       };
 
-      const baganSize = [2, 4, 8, 32].includes(quotaAduan) ? quotaAduan : 16;
       const round1Seeding = SEEDING_MAP[baganSize] || [];
       
-      const virtualPlan = buildAduanRoundsPlan(quotaAduan, 1, 1, [], matches, category.aduanRoundsConfig);
+      const virtualPlan = buildAduanRoundsPlan(quotaAduan, 1, 1, sourceParticipants, matches, category.aduanRoundsConfig);
       const virtualMatchMap = new Map<number, any>();
       for (const r of virtualPlan.rounds) {
         for (const pm of r.matches) {
@@ -506,31 +523,34 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
         const rLower = (canonicalRound || "").toLowerCase();
         const isJuara3 = baganSize > 2 && (vMatch.roundKey === "j3" || rLower.includes("juara 3") || rLower.includes("bronze") || rLower.includes("j3"));
 
-        let roundKey = vMatch.roundKey || "final";
+        let roundKey = vMatch.roundKey || (isJuara3 ? "j3" : "final");
 
         const aduanRoundsConfig = (category.aduanRoundsConfig as Record<string, any>) || {};
+        const roundConfigKey = roundKey === "j3" ? "final" : roundKey;
         const isThisRoundPublished = Boolean(
+          aduanRoundsConfig[roundConfigKey]?.isPublished ??
           aduanRoundsConfig[roundKey]?.isPublished ??
           (!category.isAduanLocked && (roundKey === "r16" || roundKey === "r32" || roundKey === "r8"))
         );
+
+        const gel = m.gelombang || vMatch?.gelombang;
+        const ban = m.bantalan || vMatch?.bantalan;
+        const faceA = m.targetFaceA || vMatch?.targetFaceA || "A";
+        const faceB = m.targetFaceB || vMatch?.targetFaceB || "B";
 
         let gbtLabelA = "";
         let gbtLabelB = "";
 
         if (pA && isThisRoundPublished) {
-          gbtLabelA = isJuara3
-            ? "J3-A"
-            : ((m.gelombang && m.bantalan && m.targetFaceA)
-                ? `${m.gelombang}-${m.bantalan}${m.targetFaceA}`
-                : (pCatMap.get(m.participantAId)?.gbtAduanLabel || ""));
+          gbtLabelA = (gel && ban && faceA)
+            ? `${gel}-${ban}${faceA}`
+            : (pCatMap.get(pA_id)?.gbtAduanLabel || (isJuara3 ? "J3-A" : ""));
         }
 
         if (pB && isThisRoundPublished) {
-          gbtLabelB = isJuara3
-            ? "J3-B"
-            : ((m.gelombang && m.bantalan && m.targetFaceB)
-                ? `${m.gelombang}-${m.bantalan}${m.targetFaceB}`
-                : (pCatMap.get(m.participantBId)?.gbtAduanLabel || ""));
+          gbtLabelB = (gel && ban && faceB)
+            ? `${gel}-${ban}${faceB}`
+            : (pCatMap.get(pB_id)?.gbtAduanLabel || (isJuara3 ? "J3-B" : ""));
         }
 
         const feeders = { fA: vMatch?.feederA, fB: vMatch?.feederB };
@@ -546,8 +566,8 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
               fotoUrl: pA ? pA.fotoUrl || null : null,
               fotoCutoutUrl: pA ? pA.fotoCutoutUrl || null : null,
               totalScore: m.scoreA !== null && m.scoreA !== undefined ? m.scoreA.toString() : (pA ? "0" : "-"),
-              details: buildAduanDetails(m.participantAId, m.shootoffScoreA, canonicalRound),
-              isWinner: Boolean(m.winnerId && m.winnerId === m.participantAId),
+              details: buildAduanDetails(pA_id, m.shootoffScoreA, canonicalRound),
+              isWinner: Boolean(m.winnerId && m.winnerId === pA_id),
             },
             {
               label: gbtLabelB,
@@ -557,8 +577,8 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
               fotoUrl: pB ? pB.fotoUrl || null : null,
               fotoCutoutUrl: pB ? pB.fotoCutoutUrl || null : null,
               totalScore: m.scoreB !== null && m.scoreB !== undefined ? m.scoreB.toString() : (pB ? "0" : "-"),
-              details: buildAduanDetails(m.participantBId, m.shootoffScoreB, canonicalRound),
-              isWinner: Boolean(m.winnerId && m.winnerId === m.participantBId),
+              details: buildAduanDetails(pB_id, m.shootoffScoreB, canonicalRound),
+              isWinner: Boolean(m.winnerId && m.winnerId === pB_id),
             },
           ],
         };
@@ -575,9 +595,10 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
           list.push(matchObj);
           roundMap.set(canonicalRound, list);
 
-          if (rLower.includes("final") && m.status === "DONE" && m.winnerId) {
+          const isFinalEmas = (vMatch?.roundKey === "final") || (rLower.startsWith("final") && !rLower.includes("semi") && !rLower.includes("quarter") && !rLower.includes("perempat") && !rLower.includes("juara 3") && !rLower.includes("j3") && !rLower.includes("bronze"));
+          if (isFinalEmas && m.status === "DONE" && m.winnerId) {
             const winP = partMap.get(m.winnerId);
-            const loseId = m.winnerId === m.participantAId ? m.participantBId : m.participantAId;
+            const loseId = m.winnerId === pA_id ? pB_id : pA_id;
             const loseP = loseId ? partMap.get(loseId) : null;
             championName = winP?.name || "";
             championKontingen = winP?.kontingen || "";
@@ -628,23 +649,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
       };
     } else if (effectiveShowAduan) {
       // Belum ada record aduan_matches yang diinput/disimpan di DB:
-      const isElimDirect = Boolean(category.isEliminasiDirect);
-      const qualifiedElimPCats = pCats.filter((pc) => pc.isPassEliminasi);
-      const minExpectedAduan = Math.min(pCats.length, quotaAduan);
-      const sourceList = isElimDirect
-        ? (kualRankList.length > 0
-            ? kualRankList.map((r) => partMap.get(r.participantId))
-            : pCats.map((pc) => partMap.get(pc.participantId)))
-        : (elimRankList.length > 0
-            ? elimRankList.map((r) => partMap.get(r.participantId))
-            : (kualRankList.length > 0
-                ? kualRankList.map((r) => partMap.get(r.participantId))
-                : (qualifiedElimPCats.length >= minExpectedAduan && minExpectedAduan > 0
-                    ? qualifiedElimPCats.map((pc) => partMap.get(pc.participantId))
-                    : pCats.map((pc) => partMap.get(pc.participantId)))));
-
-      const fallbackList = sourceList.filter(Boolean);
-      const baganSize = [2, 4, 8, 32].includes(quotaAduan) ? quotaAduan : 16;
+      const fallbackList = sourceParticipants;
 
       const SEEDING_MAP: Record<number, Array<{ m: number; sA: number; sB: number }>> = {
         2: [
