@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.90.6] - 2026-10-16
+### Changed
+- fix(scores): include uniqueId in viewer data and support uuid fallback in input
+
 ## [2.90.5] - 2026-10-16
 ### Changed
 - fix(scores): scope category resolution to targetEvent in /scores/participant
