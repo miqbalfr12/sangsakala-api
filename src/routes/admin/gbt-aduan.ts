@@ -451,15 +451,9 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
       });
     }
 
-    const reqQuotaParam = c.req.query("quotaAduan") || c.req.query("kuota");
-    let requestedQuota = reqQuotaParam ? Number(reqQuotaParam) : undefined;
-    if (requestedQuota && ![2, 4, 8, 16, 32].includes(requestedQuota)) {
-      requestedQuota = undefined;
-    }
-
-    let quotaAduan = requestedQuota ?? ([2, 4, 8, 32].includes(Number(category.quotaAduan))
+    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
       ? Number(category.quotaAduan)
-      : 16);
+      : 16;
 
     const defaultGelombang = customGelombang ?? category.gelombangAduan ?? 1;
     const defaultStartBantalan = customStartBantalan ?? category.startBantalanAduan ?? 1;
@@ -535,12 +529,6 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
         soScore: r.shootoffScore ?? "-",
       };
     }).filter(Boolean);
-
-    // Auto-adaptasi: Jika kuota belum ditentukan secara eksplisit di query, dan jumlah atlet yang ada <= 2,
-    // maka bagan aduan otomatis disesuaikan menjadi Bagan 2 (Final Langsung Emas)
-    if (!requestedQuota && sourceParticipants.length > 0 && sourceParticipants.length <= 2 && quotaAduan > 2) {
-      quotaAduan = 2;
-    }
 
     const existingMatches = await db.query.aduanMatches.findMany({
       where: eq(aduanMatches.categoryId, category.id),
@@ -874,7 +862,7 @@ gbtAduanRouter.get("/gbt/aduan/preview/:categoryId", async (c) => {
 gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
   try {
     const body = await c.req.json();
-    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig, quotaAduan: customQuotaAduan } = body;
+    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig } = body;
 
     if (!categoryId) {
       return c.json({ success: false, message: "Parameter categoryId dibutuhkan" }, 400);
@@ -890,9 +878,8 @@ gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    const inputQuota = customQuotaAduan ? Number(customQuotaAduan) : Number(category.quotaAduan);
-    const quotaAduan = [2, 4, 8, 32].includes(inputQuota)
-      ? inputQuota
+    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
+      ? Number(category.quotaAduan)
       : 16;
 
     let currentConfig: Record<string, { gelombang: number; startBantalan: number; isPublished?: boolean }> =
@@ -961,7 +948,7 @@ gbtAduanRouter.post("/gbt/aduan/draft", async (c) => {
 gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
   try {
     const body = await c.req.json();
-    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig, quotaAduan: customQuotaAduan } = body;
+    const { categoryId, targetRound, gelombang, startBantalan, roundsConfig } = body;
 
     const category = await db.query.eventCategories.findFirst({
       where: isUUID(categoryId)
@@ -973,9 +960,8 @@ gbtAduanRouter.post("/gbt/aduan/publish", async (c) => {
       return c.json({ success: false, message: "Kategori tidak ditemukan" }, 404);
     }
 
-    const inputQuota = customQuotaAduan ? Number(customQuotaAduan) : Number(category.quotaAduan);
-    const quotaAduan = [2, 4, 8, 32].includes(inputQuota)
-      ? inputQuota
+    const quotaAduan = [2, 4, 8, 32].includes(Number(category.quotaAduan))
+      ? Number(category.quotaAduan)
       : 16;
 
     let currentConfig: Record<string, { gelombang: number; startBantalan: number; isPublished?: boolean }> =
