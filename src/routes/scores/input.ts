@@ -61,12 +61,25 @@ inputRouter.get("/participant", async (c) => {
       return c.json({ success: false, message: "Parameter idPeserta wajib diisi" }, 400);
     }
 
-    const eventParam = c.req.query("event") || c.req.query("eventSlug");
+    const eventParam = c.req.query("event") || c.req.query("eventSlug") || c.req.header("x-event-slug");
+    const reqHost = c.req.header("x-forwarded-host") || c.req.header("host") || "";
+    const reqReferer = c.req.header("referer") || "";
+
+    let resolvedEventSlug = eventParam;
+    if (!resolvedEventSlug && (reqHost || reqReferer)) {
+      const targetStr = `${reqHost} ${reqReferer}`.toLowerCase();
+      if (targetStr.includes("selekcab") || targetStr.includes("scoring-day") || targetStr.includes("sdsg")) {
+        resolvedEventSlug = "scoring-day-selekcab-garut-2026";
+      } else if (targetStr.includes("indonesia-horsebow-competition") || targetStr.includes("ihc")) {
+        resolvedEventSlug = "indonesia-horsebow-competition-2026";
+      }
+    }
+
     let targetEvent: any = null;
-    if (eventParam) {
-      const isEvUuid = isUUID(eventParam);
+    if (resolvedEventSlug && resolvedEventSlug !== "ALL") {
+      const isEvUuid = isUUID(resolvedEventSlug);
       targetEvent = await db.query.events.findFirst({
-        where: isEvUuid ? eq(events.id, eventParam) : eq(events.slug, eventParam),
+        where: isEvUuid ? eq(events.id, resolvedEventSlug) : eq(events.slug, resolvedEventSlug.trim()),
       });
     }
     if (!targetEvent) {
@@ -92,19 +105,35 @@ inputRouter.get("/participant", async (c) => {
       return c.json({ success: false, message: `Peserta "${idPeserta}" tidak ditemukan` }, 404);
     }
 
-    // Cari Kategori
+    // Cari Kategori - Utamakan kategori yang terikat pada targetEvent aktif
     let category = null;
     if (kategoriSlug) {
       const katClean = kategoriSlug.toLowerCase().trim();
       const isKatUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(katClean);
-      category = await db.query.eventCategories.findFirst({
-        where: isKatUuid
-          ? eq(eventCategories.id, katClean)
-          : or(eq(eventCategories.slug, katClean), eq(eventCategories.name, kategoriSlug)),
-      });
+      
+      if (isKatUuid) {
+        category = await db.query.eventCategories.findFirst({
+          where: eq(eventCategories.id, katClean),
+        });
+      } else {
+        if (targetEvent) {
+          category = await db.query.eventCategories.findFirst({
+            where: and(
+              eq(eventCategories.eventId, targetEvent.id),
+              or(eq(eventCategories.slug, katClean), eq(eventCategories.name, kategoriSlug))
+            ),
+          });
+        }
+        if (!category) {
+          category = await db.query.eventCategories.findFirst({
+            where: or(eq(eventCategories.slug, katClean), eq(eventCategories.name, kategoriSlug)),
+          });
+        }
+      }
     }
 
-    if (!category) {
+    // Jika kategori belum ditemukan, ambil langsung dari relasi kategori peserta
+    if (!category && participant) {
       const pCat = await db.query.participantCategories.findFirst({
         where: eq(participantCategories.participantId, participant.id),
       });
