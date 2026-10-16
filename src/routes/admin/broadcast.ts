@@ -57,6 +57,8 @@ broadcastRouter.get("/broadcast/config", async (c) => {
         whatsappBroadcastTarget: broadcastTarget,
         whatsappScoreViewerBaseUrl: scoreViewerBaseUrl,
       },
+      eventName: event?.name || "Turnamen Panahan",
+      eventSlug: event?.slug || "",
     });
   } catch (error: any) {
     console.error("❌ [Get Broadcast Config Error]:", error);
@@ -152,6 +154,7 @@ broadcastRouter.post("/broadcast/stage-event", async (c) => {
         stageName: stage === "ELIMINASI" ? "Eliminasi" : stage === "ADUAN" ? "Aduan 1v1" : "Kualifikasi",
         scoreViewerBaseUrl: finalScoreUrl,
         durationMinutes: Number(durationMinutes) || 20,
+        eventName: event?.name || "Turnamen Panahan",
       });
     }
 
