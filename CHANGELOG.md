@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.92.0] - 2026-10-16
+### Changed
+- fix(stages): sync lock state remove isU9 block and add aduan roundDetails
+
 ## [2.91.0] - 2026-10-16
 ### Changed
 - feat(category-sheet): return full rambahans records and runner photo in category-sheet
