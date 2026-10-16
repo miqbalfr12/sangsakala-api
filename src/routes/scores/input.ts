@@ -150,14 +150,28 @@ inputRouter.get("/participant", async (c) => {
 
     // Tentukan Tahap
     const upperTahap = tahapanQuery.toUpperCase();
-    const tahap = upperTahap.includes("ELIM") ? "ELIMINASI" : "KUALIFIKASI";
+    const isAduan = upperTahap.includes("ADUAN");
+    const isElim = upperTahap.includes("ELIM");
+    let tahap = isAduan ? "ADUAN" : isElim ? "ELIMINASI" : "KUALIFIKASI";
+    let aduanRoundName = "";
+    if (isAduan) {
+      const matchRound = tahapanQuery.match(/aduan\s*-\s*([^-]+)/i);
+      if (matchRound && matchRound[1]) {
+        aduanRoundName = matchRound[1].trim();
+        tahap = `ADUAN - ${aduanRoundName}`;
+      }
+    }
 
     // Konfigurasi dinamis
-    const numRambahan = tahap === "ELIMINASI"
+    const numRambahan = isAduan
+      ? (category.rambahanAduan || 2)
+      : isElim
       ? (category.rambahanEliminasi || 6)
       : (category.rambahanKualifikasi || 6);
 
-    const numArrows = tahap === "ELIMINASI"
+    const numArrows = isAduan
+      ? (category.arrowAduan || 6)
+      : isElim
       ? (category.arrowEliminasi || 6)
       : (category.arrowKualifikasi || 6);
 
@@ -166,7 +180,11 @@ inputRouter.get("/participant", async (c) => {
       where: and(
         eq(scoreRecords.participantId, participant.id),
         eq(scoreRecords.categoryId, category.id),
-        eq(scoreRecords.tahap, tahap)
+        isAduan
+          ? (aduanRoundName
+              ? or(eq(scoreRecords.tahap, tahap), ilike(scoreRecords.tahap, `%${aduanRoundName}%`))
+              : ilike(scoreRecords.tahap, "%ADUAN%"))
+          : eq(scoreRecords.tahap, tahap)
       ),
       orderBy: [asc(scoreRecords.rambahanNumber)],
     });
