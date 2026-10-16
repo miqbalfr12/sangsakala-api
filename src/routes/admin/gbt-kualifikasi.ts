@@ -186,20 +186,57 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
       rankMap.set(r.participantId, entry);
     }
 
-    // 4. Ambil skor per rambahan dari scoreRecords
+    // 4. Ambil skor per rambahan dari scoreRecords & foto antrean runner
     const allScoreRecords = await db.query.scoreRecords.findMany({
       where: eq(scoreRecords.categoryId, category.id),
       orderBy: [asc(scoreRecords.rambahanNumber)],
     });
-    const scoresMap = new Map<string, { kualScores: number[]; elimScores: number[] }>();
+    const scoresMap = new Map<
+      string,
+      {
+        kualScores: number[];
+        elimScores: number[];
+        kualRecords: any[];
+        elimRecords: any[];
+      }
+    >();
     for (const sr of allScoreRecords) {
-      const entry = scoresMap.get(sr.participantId) || { kualScores: [], elimScores: [] };
+      const entry = scoresMap.get(sr.participantId) || {
+        kualScores: [],
+        elimScores: [],
+        kualRecords: [],
+        elimRecords: [],
+      };
+      const rec = {
+        nomor: sr.rambahanNumber,
+        arrows: sr.scores || [],
+        totalRambahan: sr.total,
+        jml5: sr.jml5 || 0,
+        jml6: sr.jml6 || 0,
+        jmlPlus: sr.jmlPlus || 0,
+        photoUrl: sr.photoUrl || null,
+        createdAt: sr.createdAt,
+      };
       if (sr.tahap?.toUpperCase() === "KUALIFIKASI") {
         entry.kualScores[sr.rambahanNumber - 1] = sr.total;
+        entry.kualRecords.push(rec);
       } else if (sr.tahap?.toUpperCase() === "ELIMINASI") {
         entry.elimScores[sr.rambahanNumber - 1] = sr.total;
+        entry.elimRecords.push(rec);
       }
       scoresMap.set(sr.participantId, entry);
+    }
+
+    const categoryQueues = await db.query.scoreQueue.findMany({
+      where: eq(scoreQueue.categoryId, category.id),
+      orderBy: [desc(scoreQueue.createdAt)],
+    });
+    const queuePhotoMap = new Map<string, string>();
+    for (const q of categoryQueues) {
+      const pUrl = q.localPhotoPath || q.photoUrl;
+      if (pUrl && !queuePhotoMap.has(q.participantId)) {
+        queuePhotoMap.set(q.participantId, pUrl);
+      }
     }
 
     // 5. Ambil data Aduan (Bagan) & Breakdown tiap babak (1/16, 1/8, 1/4, 1/2, Final/J3)
@@ -332,6 +369,7 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         hadir: pc.hadir || false,
         certificateNumber: pc.certificateNumber || "-",
         juaraLabel: pc.juaraLabel || "-",
+        photoUrl: queuePhotoMap.get(pc.participantId) || null,
         kualifikasi: {
           total: pRanks?.kual?.totalSkor ?? null,
           jmlPlus: pRanks?.kual?.jmlPlus ?? null,
@@ -339,6 +377,7 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
           jml5: pRanks?.kual?.jml5 ?? null,
           rank: pRanks?.kual?.rank ?? null,
           rambahanTotals: pScores?.kualScores || [],
+          rambahans: pScores?.kualRecords || [],
         },
         eliminasi: {
           total: pRanks?.elim?.totalSkor ?? null,
@@ -348,6 +387,7 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
           rank: pRanks?.elim?.rank ?? null,
           isPass: pc.isPassEliminasi || false,
           rambahanTotals: pScores?.elimScores || [],
+          rambahans: pScores?.elimRecords || [],
         },
         aduan: {
           isPass: category.isAduanLocked === false ? (pc.isPassAduan || false) : false,
