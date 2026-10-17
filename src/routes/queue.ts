@@ -65,7 +65,14 @@ async function verifyRunnerAccess(c: any, pin?: string): Promise<{ authorized: b
     where: and(eq(panitiaUsers.status, "active")),
   });
 
-  for (const p of panitiaList) {
+  // Prioritaskan role runner khusus terlebih dahulu
+  const sortedPanitia = [...panitiaList].sort((a, b) => {
+    if (a.role === "runner" && b.role !== "runner") return -1;
+    if (a.role !== "runner" && b.role === "runner") return 1;
+    return 0;
+  });
+
+  for (const p of sortedPanitia) {
     if (p.role === "runner" || p.role === "runner_admin" || p.role === "master" || p.role === "admin") {
       const isMatch = await bcrypt.compare(pin, p.pinHash);
       if (isMatch) {

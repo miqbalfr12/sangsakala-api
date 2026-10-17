@@ -35,8 +35,40 @@ import { eq } from "drizzle-orm";
         destination_email TEXT NOT NULL,
         is_active BOOLEAN NOT NULL DEFAULT true
       );
+
+      ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS target_face_type TEXT NOT NULL DEFAULT 'RING_6';
+      ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS inner_bullseye_val INTEGER DEFAULT 6;
+      ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS score_range_min INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS score_range_max INTEGER NOT NULL DEFAULT 6;
+      ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS rambahan_aduan_config JSONB;
+
+      ALTER TABLE aduan_matches ADD COLUMN IF NOT EXISTS finalized_rambahan INTEGER DEFAULT 2;
+      ALTER TABLE aduan_matches ADD COLUMN IF NOT EXISTS is_early_finalized BOOLEAN NOT NULL DEFAULT false;
+      ALTER TABLE aduan_matches ADD COLUMN IF NOT EXISTS finalized_by TEXT;
+
+      ALTER TABLE score_records ADD COLUMN IF NOT EXISTS jml10 INTEGER DEFAULT 0;
+      ALTER TABLE score_records ADD COLUMN IF NOT EXISTS jml9 INTEGER DEFAULT 0;
+      ALTER TABLE score_records ADD COLUMN IF NOT EXISTS jml8 INTEGER DEFAULT 0;
+      ALTER TABLE score_records ADD COLUMN IF NOT EXISTS jml7 INTEGER DEFAULT 0;
+      ALTER TABLE score_records ADD COLUMN IF NOT EXISTS jml4 INTEGER DEFAULT 0;
+      ALTER TABLE score_records ADD COLUMN IF NOT EXISTS jml3 INTEGER DEFAULT 0;
+      ALTER TABLE score_records ADD COLUMN IF NOT EXISTS jml2 INTEGER DEFAULT 0;
+      ALTER TABLE score_records ADD COLUMN IF NOT EXISTS jml1 INTEGER DEFAULT 0;
+
+      ALTER TABLE rankings ADD COLUMN IF NOT EXISTS jml10 INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE rankings ADD COLUMN IF NOT EXISTS jml9 INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE rankings ADD COLUMN IF NOT EXISTS jml8 INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE rankings ADD COLUMN IF NOT EXISTS jml7 INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE rankings ADD COLUMN IF NOT EXISTS jml4 INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE rankings ADD COLUMN IF NOT EXISTS jml3 INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE rankings ADD COLUMN IF NOT EXISTS jml2 INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE rankings ADD COLUMN IF NOT EXISTS jml1 INTEGER NOT NULL DEFAULT 0;
+
+      ALTER TABLE activity_logs DROP CONSTRAINT IF EXISTS activity_logs_user_id_panitia_users_id_fk;
+      ALTER TABLE activity_logs ADD CONSTRAINT activity_logs_user_id_panitia_users_id_fk 
+        FOREIGN KEY (user_id) REFERENCES panitia_users(id) ON DELETE SET NULL;
     `);
-    console.log("✅ [DB Migration]: Kolom is_eliminasi_direct & default penilaian_aduan siap. Tabel Mail Server siap.");
+    console.log("✅ [DB Migration]: Kolom Target Face, Tie-Breaker, Early Finalize, & FK activity_logs siap.");
   } catch (err: any) {
     console.error("⚠️ [DB Migration Warning]:", err?.message);
   }

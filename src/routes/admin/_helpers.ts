@@ -1,4 +1,4 @@
-import { invalidateViewerCache } from "../scores";
+import { invalidateViewerCache } from "../scores/cache";
 import { db } from "../../db";
 import { events, appSettings } from "../../db/schema";
 import { eq } from "drizzle-orm";

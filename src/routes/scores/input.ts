@@ -13,7 +13,13 @@ import {
   aduanMatches,
   activityLogs,
 } from "../../db/schema";
-import { calculateRambahanScores } from "../../lib/scoring";
+import {
+  calculateRambahanScores,
+  compareAduanTieBreaker,
+  compareTieBreaker,
+  type TargetFaceType,
+} from "../../lib/scoring";
+import { autoAdvanceAduanBracket } from "../../lib/aduanAdvance";
 import { verifyAccessToken } from "../../lib/jwt";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, desc, asc, or, inArray, ilike } from "drizzle-orm";
@@ -478,117 +484,119 @@ inputRouter.post("/input", async (c) => {
     const ipAddress = rawIp ? rawIp.split(",")[0]?.trim() || undefined : undefined;
     const processedResults = [];
 
-    // 1. Simpan ke Tabel score_records & Catat Audit Log per Rambahan
-    for (const item of rambahansToProcess) {
-      const calc = calculateRambahanScores(item.scores);
+    // 1. Eksekusi Seluruh Mutasi Database dalam Transaksi Atomik (Anti Partial-Write)
+    await db.transaction(async (tx) => {
+      // A. Simpan ke Tabel score_records & Catat Audit Log per Rambahan
+      for (const item of rambahansToProcess) {
+        const calc = calculateRambahanScores(
+          item.scores,
+          (category.targetFaceType as TargetFaceType) || "RING_6",
+          category.innerBullseyeVal
+        );
 
-      // Cek apakah skor untuk rambahan ini sudah pernah ada sebelumnya
-      const existingRecord = await db.query.scoreRecords.findFirst({
-        where: and(
-          eq(scoreRecords.participantId, participant.id),
-          eq(scoreRecords.categoryId, category.id),
-          eq(scoreRecords.tahap, tahap),
-          eq(scoreRecords.rambahanNumber, item.rambahan)
-        ),
-      });
-
-      const isEdit = !!existingRecord;
-
-      // Hapus skor lama jika ada
-      await db
-        .delete(scoreRecords)
-        .where(
-          and(
+        // Cek apakah skor untuk rambahan ini sudah pernah ada sebelumnya
+        const existingRecord = await tx.query.scoreRecords.findFirst({
+          where: and(
             eq(scoreRecords.participantId, participant.id),
             eq(scoreRecords.categoryId, category.id),
             eq(scoreRecords.tahap, tahap),
             eq(scoreRecords.rambahanNumber, item.rambahan)
-          )
-        );
+          ),
+        });
 
-      // Simpan record baru
-      await db.insert(scoreRecords).values({
-        participantId: participant.id,
-        eventId: event.id,
-        categoryId: category.id,
-        tahap,
-        rambahanNumber: item.rambahan,
-        scores: item.scores,
-        total: calc.total,
-        jml5: calc.jml5,
-        jml6: calc.jml6,
-        jmlPlus: calc.jmlPlus,
-        photoUrl: data.photoUrl,
-      });
+        const isEdit = !!existingRecord;
 
-      // Audit Log Activity (Diferensiasi input_score vs edit_score)
-      await db.insert(activityLogs).values({
-        action: isEdit ? "edit_score" : "input_score",
-        userName: finalDataEntryName,
-        ipAddress,
-        detail: {
-          idPeserta: data.idPeserta,
-          namaPeserta: participant.name,
-          kategori: category.slug,
+        // Hapus skor lama jika ada
+        await tx
+          .delete(scoreRecords)
+          .where(
+            and(
+              eq(scoreRecords.participantId, participant.id),
+              eq(scoreRecords.categoryId, category.id),
+              eq(scoreRecords.tahap, tahap),
+              eq(scoreRecords.rambahanNumber, item.rambahan)
+            )
+          );
+
+        // Simpan record baru dengan seluruh kolom panah multi-target (1..10)
+        await tx.insert(scoreRecords).values({
+          participantId: participant.id,
+          eventId: event.id,
+          categoryId: category.id,
           tahap,
-          tahapan: data.tahapan,
-          rambahan: item.rambahan,
-          isEdit,
-          previousScores: existingRecord?.scores || null,
-          previousTotal: existingRecord?.total || null,
-          newScores: item.scores,
-          newTotal: calc.total,
+          rambahanNumber: item.rambahan,
+          scores: item.scores,
+          total: calc.total,
           jmlPlus: calc.jmlPlus,
+          jml10: calc.jml10,
+          jml9: calc.jml9,
+          jml8: calc.jml8,
+          jml7: calc.jml7,
           jml6: calc.jml6,
           jml5: calc.jml5,
-          enteredBy: finalDataEntryName,
-        },
-      });
+          jml4: calc.jml4,
+          jml3: calc.jml3,
+          jml2: calc.jml2,
+          jml1: calc.jml1,
+          photoUrl: data.photoUrl,
+        });
 
-      processedResults.push({
-        rambahan: item.rambahan,
-        scores: item.scores,
-        total: calc.total,
-        jmlPlus: calc.jmlPlus,
-        jml6: calc.jml6,
-        jml5: calc.jml5,
-        isEdit,
-      });
-    }
+        // Audit Log Activity (Diferensiasi input_score vs edit_score)
+        await tx.insert(activityLogs).values({
+          action: isEdit ? "edit_score" : "input_score",
+          userName: finalDataEntryName,
+          ipAddress,
+          detail: {
+            idPeserta: data.idPeserta,
+            namaPeserta: participant.name,
+            kategori: category.slug,
+            tahap,
+            tahapan: data.tahapan,
+            rambahan: item.rambahan,
+            isEdit,
+            previousScores: existingRecord?.scores || null,
+            previousTotal: existingRecord?.total || null,
+            newScores: item.scores,
+            newTotal: calc.total,
+            jmlPlus: calc.jmlPlus,
+            jml10: calc.jml10,
+            jml9: calc.jml9,
+            jml8: calc.jml8,
+            jml7: calc.jml7,
+            jml6: calc.jml6,
+            jml5: calc.jml5,
+            jml4: calc.jml4,
+            jml3: calc.jml3,
+            jml2: calc.jml2,
+            jml1: calc.jml1,
+            enteredBy: finalDataEntryName,
+          },
+        });
 
-    // 2. Update Status di Tabel score_queue (Menjadi DONE)
-    const primaryResult = processedResults[0];
-    let updatedQueue = false;
-    if (data.queueId) {
-      const result = await db
-        .update(scoreQueue)
-        .set({
-          status: "DONE",
-          dataEntryName: finalDataEntryName,
-          scores: primaryResult?.scores || [],
-          totalRambahan: primaryResult?.total || 0,
-          jmlPlus: primaryResult?.jmlPlus || 0,
-          jml6: primaryResult?.jml6 || 0,
-          jml5: primaryResult?.jml5 || 0,
-          completedAt: new Date(),
-        })
-        .where(eq(scoreQueue.id, data.queueId))
-        .returning();
-      if (result.length > 0) updatedQueue = true;
-    }
+        processedResults.push({
+          rambahan: item.rambahan,
+          scores: item.scores,
+          total: calc.total,
+          jmlPlus: calc.jmlPlus,
+          jml10: calc.jml10,
+          jml9: calc.jml9,
+          jml8: calc.jml8,
+          jml7: calc.jml7,
+          jml6: calc.jml6,
+          jml5: calc.jml5,
+          jml4: calc.jml4,
+          jml3: calc.jml3,
+          jml2: calc.jml2,
+          jml1: calc.jml1,
+          isEdit,
+        });
+      }
 
-    if (!updatedQueue) {
-      // Cari antrean PENDING yang cocok untuk peserta ini (FIFO)
-      const matchingQueues = await db.query.scoreQueue.findMany({
-        where: and(
-          eq(scoreQueue.participantId, participant.id),
-          eq(scoreQueue.status, "PENDING")
-        ),
-        orderBy: [asc(scoreQueue.createdAt)],
-      });
-
-      if (matchingQueues.length > 0) {
-        await db
+      // B. Update Status di Tabel score_queue (Menjadi DONE)
+      const primaryResult = processedResults[0];
+      let updatedQueue = false;
+      if (data.queueId) {
+        const result = await tx
           .update(scoreQueue)
           .set({
             status: "DONE",
@@ -600,66 +608,159 @@ inputRouter.post("/input", async (c) => {
             jml5: primaryResult?.jml5 || 0,
             completedAt: new Date(),
           })
-          .where(eq(scoreQueue.id, matchingQueues[0]!.id));
+          .where(eq(scoreQueue.id, data.queueId))
+          .returning();
+        if (result.length > 0) updatedQueue = true;
       }
-    }
 
-    // 3. Update / Recalculate Klasemen (Rankings) atau Aduan Matches
-    if (aduanRoundName) {
-      const activeMatch = await db.query.aduanMatches.findFirst({
-        where: and(
-          eq(aduanMatches.categoryId, category.id),
-          or(
-            eq(aduanMatches.round, aduanRoundName),
-            ilike(aduanMatches.round, `%${aduanRoundName}%`)
+      if (!updatedQueue) {
+        // Cari antrean PENDING yang cocok untuk peserta ini (FIFO)
+        const matchingQueues = await tx.query.scoreQueue.findMany({
+          where: and(
+            eq(scoreQueue.participantId, participant.id),
+            eq(scoreQueue.status, "PENDING")
           ),
-          or(
-            eq(aduanMatches.participantAId, participant.id),
-            eq(aduanMatches.participantBId, participant.id)
-          )
-        ),
-      });
+          orderBy: [asc(scoreQueue.createdAt)],
+        });
 
-      if (activeMatch) {
-        const agg = await db.select({ total: sql<number>`SUM(${scoreRecords.total})::int` })
-          .from(scoreRecords)
-          .where(and(
-             eq(scoreRecords.participantId, participant.id),
-             eq(scoreRecords.categoryId, category.id),
-             eq(scoreRecords.tahap, tahap)
-          ));
-        const newTotal = agg[0]?.total || 0;
-
-        let updateData: any = {};
-        let finalScoreA = activeMatch.scoreA ?? 0;
-        let finalScoreB = activeMatch.scoreB ?? 0;
-
-        if (activeMatch.participantAId === participant.id) {
-          updateData.scoreA = newTotal;
-          finalScoreA = newTotal;
-        } else {
-          updateData.scoreB = newTotal;
-          finalScoreB = newTotal;
+        if (matchingQueues.length > 0) {
+          await tx
+            .update(scoreQueue)
+            .set({
+              status: "DONE",
+              dataEntryName: finalDataEntryName,
+              scores: primaryResult?.scores || [],
+              totalRambahan: primaryResult?.total || 0,
+              jmlPlus: primaryResult?.jmlPlus || 0,
+              jml6: primaryResult?.jml6 || 0,
+              jml5: primaryResult?.jml5 || 0,
+              completedAt: new Date(),
+            })
+            .where(eq(scoreQueue.id, matchingQueues[0]!.id));
         }
-
-        if (activeMatch.participantAId && activeMatch.participantBId) {
-          if (finalScoreA > finalScoreB) {
-            updateData.winnerId = activeMatch.participantAId;
-            updateData.status = "DONE";
-          } else if (finalScoreB > finalScoreA) {
-            updateData.winnerId = activeMatch.participantBId;
-            updateData.status = "DONE";
-          } else {
-            updateData.winnerId = null;
-            updateData.status = "PENDING";
-          }
-        }
-
-        await db.update(aduanMatches).set(updateData).where(eq(aduanMatches.id, activeMatch.id));
       }
-    } else {
-      await updateCategoryRankings(event.id, category.id, tahap, category.quotaEliminasi || 32);
-    }
+
+      // C. Update / Recalculate Klasemen (Rankings) atau Aduan Matches
+      if (aduanRoundName) {
+        const activeMatch = await tx.query.aduanMatches.findFirst({
+          where: and(
+            eq(aduanMatches.categoryId, category.id),
+            or(
+              eq(aduanMatches.round, aduanRoundName),
+              ilike(aduanMatches.round, `%${aduanRoundName}%`)
+            ),
+            or(
+              eq(aduanMatches.participantAId, participant.id),
+              eq(aduanMatches.participantBId, participant.id)
+            )
+          ),
+        });
+
+        if (activeMatch) {
+          const pAId = activeMatch.participantAId;
+          const pBId = activeMatch.participantBId;
+
+          // Query aggregate akumulasi seluruh panah untuk Atlet A
+          const aggA = pAId
+            ? await tx
+                .select({
+                  total: sql<number>`COALESCE(SUM(${scoreRecords.total}), 0)::int`,
+                  jmlPlus: sql<number>`COALESCE(SUM(${scoreRecords.jmlPlus}), 0)::int`,
+                  jml10: sql<number>`COALESCE(SUM(${scoreRecords.jml10}), 0)::int`,
+                  jml9: sql<number>`COALESCE(SUM(${scoreRecords.jml9}), 0)::int`,
+                  jml8: sql<number>`COALESCE(SUM(${scoreRecords.jml8}), 0)::int`,
+                  jml7: sql<number>`COALESCE(SUM(${scoreRecords.jml7}), 0)::int`,
+                  jml6: sql<number>`COALESCE(SUM(${scoreRecords.jml6}), 0)::int`,
+                  jml5: sql<number>`COALESCE(SUM(${scoreRecords.jml5}), 0)::int`,
+                  jml4: sql<number>`COALESCE(SUM(${scoreRecords.jml4}), 0)::int`,
+                  jml3: sql<number>`COALESCE(SUM(${scoreRecords.jml3}), 0)::int`,
+                  jml2: sql<number>`COALESCE(SUM(${scoreRecords.jml2}), 0)::int`,
+                  jml1: sql<number>`COALESCE(SUM(${scoreRecords.jml1}), 0)::int`,
+                })
+                .from(scoreRecords)
+                .where(
+                  and(
+                    eq(scoreRecords.participantId, pAId),
+                    eq(scoreRecords.categoryId, category.id),
+                    eq(scoreRecords.tahap, tahap)
+                  )
+                )
+            : [];
+
+          // Query aggregate akumulasi seluruh panah untuk Atlet B
+          const aggB = pBId
+            ? await tx
+                .select({
+                  total: sql<number>`COALESCE(SUM(${scoreRecords.total}), 0)::int`,
+                  jmlPlus: sql<number>`COALESCE(SUM(${scoreRecords.jmlPlus}), 0)::int`,
+                  jml10: sql<number>`COALESCE(SUM(${scoreRecords.jml10}), 0)::int`,
+                  jml9: sql<number>`COALESCE(SUM(${scoreRecords.jml9}), 0)::int`,
+                  jml8: sql<number>`COALESCE(SUM(${scoreRecords.jml8}), 0)::int`,
+                  jml7: sql<number>`COALESCE(SUM(${scoreRecords.jml7}), 0)::int`,
+                  jml6: sql<number>`COALESCE(SUM(${scoreRecords.jml6}), 0)::int`,
+                  jml5: sql<number>`COALESCE(SUM(${scoreRecords.jml5}), 0)::int`,
+                  jml4: sql<number>`COALESCE(SUM(${scoreRecords.jml4}), 0)::int`,
+                  jml3: sql<number>`COALESCE(SUM(${scoreRecords.jml3}), 0)::int`,
+                  jml2: sql<number>`COALESCE(SUM(${scoreRecords.jml2}), 0)::int`,
+                  jml1: sql<number>`COALESCE(SUM(${scoreRecords.jml1}), 0)::int`,
+                })
+                .from(scoreRecords)
+                .where(
+                  and(
+                    eq(scoreRecords.participantId, pBId),
+                    eq(scoreRecords.categoryId, category.id),
+                    eq(scoreRecords.tahap, tahap)
+                  )
+                )
+            : [];
+
+          const recA = aggA[0] || { total: 0 };
+          const recB = aggB[0] || { total: 0 };
+
+          const updateData: any = {
+            scoreA: recA.total,
+            scoreB: recB.total,
+          };
+
+          if (pAId && pBId) {
+            // Evaluasi pemenang via Tie-Breaker Multi-Target Face
+            const evalRes = compareAduanTieBreaker(
+              recA,
+              recB,
+              (category.targetFaceType as TargetFaceType) || "RING_6"
+            );
+
+            if (evalRes.winner === "A") {
+              updateData.winnerId = pAId;
+              updateData.status = "DONE";
+              await autoAdvanceAduanBracket(category.id, activeMatch.matchNumber, pAId, pBId, tx);
+            } else if (evalRes.winner === "B") {
+              updateData.winnerId = pBId;
+              updateData.status = "DONE";
+              await autoAdvanceAduanBracket(category.id, activeMatch.matchNumber, pBId, pAId, tx);
+            } else {
+              // Seri mutlak - tandai butuh shootoff
+              updateData.winnerId = null;
+              updateData.status = "PENDING";
+            }
+          } else if (pAId && !pBId) {
+            // Menang BYE untuk Atlet A
+            updateData.winnerId = pAId;
+            updateData.status = "DONE";
+            await autoAdvanceAduanBracket(category.id, activeMatch.matchNumber, pAId, null, tx);
+          } else if (!pAId && pBId) {
+            // Menang BYE untuk Atlet B
+            updateData.winnerId = pBId;
+            updateData.status = "DONE";
+            await autoAdvanceAduanBracket(category.id, activeMatch.matchNumber, pBId, null, tx);
+          }
+
+          await tx.update(aduanMatches).set(updateData).where(eq(aduanMatches.id, activeMatch.id));
+        }
+      } else {
+        await updateCategoryRankings(event.id, category.id, tahap, category.quotaEliminasi || 32, tx);
+      }
+    });
 
     // 🚀 Invalidate Cache In-Memory API secara instan saat data entry/runner memasukkan skor baru
     invalidateViewerCache(category.slug);
@@ -695,16 +796,36 @@ inputRouter.post("/input", async (c) => {
   }
 });
 
-// Helper Fungsi Kalkulasi Ulang Klasemen (Hirarki FESPATI)
-async function updateCategoryRankings(eventId: string, categoryId: string, tahap: string, cutoffQuota: number) {
-  // Ambil total agregat per peserta
-  const records = await db
+// Helper Fungsi Kalkulasi Ulang Klasemen (Mendukung Seluruh Target Face FESPATI & Tradisional)
+async function updateCategoryRankings(
+  eventId: string,
+  categoryId: string,
+  tahap: string,
+  cutoffQuota: number,
+  txClient: any = db
+) {
+  // Ambil profil targetFace category
+  const cat = await txClient.query.eventCategories.findFirst({
+    where: eq(eventCategories.id, categoryId),
+  });
+  const targetFace = (cat?.targetFaceType as TargetFaceType) || "RING_6";
+
+  // Ambil total agregat per peserta untuk seluruh deret panah (1..10)
+  const records = await txClient
     .select({
       participantId: scoreRecords.participantId,
-      totalSkor: sql<number>`SUM(${scoreRecords.total})::int`,
-      totalPlus: sql<number>`SUM(${scoreRecords.jmlPlus})::int`,
-      total6: sql<number>`SUM(${scoreRecords.jml6})::int`,
-      total5: sql<number>`SUM(${scoreRecords.jml5})::int`,
+      totalSkor: sql<number>`COALESCE(SUM(${scoreRecords.total}), 0)::int`,
+      totalPlus: sql<number>`COALESCE(SUM(${scoreRecords.jmlPlus}), 0)::int`,
+      total10: sql<number>`COALESCE(SUM(${scoreRecords.jml10}), 0)::int`,
+      total9: sql<number>`COALESCE(SUM(${scoreRecords.jml9}), 0)::int`,
+      total8: sql<number>`COALESCE(SUM(${scoreRecords.jml8}), 0)::int`,
+      total7: sql<number>`COALESCE(SUM(${scoreRecords.jml7}), 0)::int`,
+      total6: sql<number>`COALESCE(SUM(${scoreRecords.jml6}), 0)::int`,
+      total5: sql<number>`COALESCE(SUM(${scoreRecords.jml5}), 0)::int`,
+      total4: sql<number>`COALESCE(SUM(${scoreRecords.jml4}), 0)::int`,
+      total3: sql<number>`COALESCE(SUM(${scoreRecords.jml3}), 0)::int`,
+      total2: sql<number>`COALESCE(SUM(${scoreRecords.jml2}), 0)::int`,
+      total1: sql<number>`COALESCE(SUM(${scoreRecords.jml1}), 0)::int`,
     })
     .from(scoreRecords)
     .where(
@@ -714,16 +835,10 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
         eq(scoreRecords.tahap, tahap)
       )
     )
-    .groupBy(scoreRecords.participantId)
-    .orderBy(
-      desc(sql`SUM(${scoreRecords.total})`),
-      desc(sql`SUM(${scoreRecords.jmlPlus})`),
-      desc(sql`SUM(${scoreRecords.jml6})`),
-      desc(sql`SUM(${scoreRecords.jml5})`)
-    );
+    .groupBy(scoreRecords.participantId);
 
   // Ambil ranking lama tahap ini untuk mempertahankan hasil Shoot-off jika sudah pernah diinput
-  const existingRankings = await db
+  const existingRankings = await txClient
     .select()
     .from(rankings)
     .where(
@@ -733,10 +848,10 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
         eq(rankings.tahap, tahap)
       )
     );
-  const existingMap = new Map(existingRankings.map((rk) => [rk.participantId, rk]));
+  const existingMap = new Map(existingRankings.map((rk: any) => [rk.participantId, rk]));
 
   // Bersihkan ranking lama tahap ini
-  await db
+  await txClient
     .delete(rankings)
     .where(
       and(
@@ -746,12 +861,10 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
       )
     );
 
-  // Urutkan records dengan memperhitungkan hasil shoot-off yang sudah dilakukan
-  records.sort((a, b) => {
-    if (b.totalSkor !== a.totalSkor) return b.totalSkor - a.totalSkor;
-    if (b.totalPlus !== a.totalPlus) return b.totalPlus - a.totalPlus;
-    if (b.total6 !== a.total6) return b.total6 - a.total6;
-    if (b.total5 !== a.total5) return b.total5 - a.total5;
+  // Urutkan records menggunakan compareTieBreaker sesuai hierarki targetFace
+  records.sort((a: any, b: any) => {
+    const diff = compareTieBreaker(a, b, targetFace);
+    if (diff !== 0) return diff;
 
     // Jika skor identik, cek apakah sudah dilakukan Shoot-Off
     const exA = existingMap.get(a.participantId);
@@ -778,20 +891,9 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
     const prev = i > 0 ? records[i - 1] : null;
     const next = i < records.length - 1 ? records[i + 1] : null;
 
-    // Cek apakah skor seri persis dengan tetangga
-    const isTiedWithPrev =
-      prev &&
-      prev.totalSkor === r.totalSkor &&
-      prev.totalPlus === r.totalPlus &&
-      prev.total6 === r.total6 &&
-      prev.total5 === r.total5;
-
-    const isTiedWithNext =
-      next &&
-      next.totalSkor === r.totalSkor &&
-      next.totalPlus === r.totalPlus &&
-      next.total6 === r.total6 &&
-      next.total5 === r.total5;
+    // Cek apakah skor seri persis dengan tetangga menggunakan compareTieBreaker
+    const isTiedWithPrev = prev && compareTieBreaker(prev, r, targetFace) === 0;
+    const isTiedWithNext = next && compareTieBreaker(next, r, targetFace) === 0;
 
     const isTied = Boolean(isTiedWithPrev || isTiedWithNext);
     const ex = existingMap.get(r.participantId);
@@ -808,8 +910,16 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
       tahap,
       totalSkor: r.totalSkor,
       jmlPlus: r.totalPlus,
+      jml10: r.total10,
+      jml9: r.total9,
+      jml8: r.total8,
+      jml7: r.total7,
       jml6: r.total6,
       jml5: r.total5,
+      jml4: r.total4,
+      jml3: r.total3,
+      jml2: r.total2,
+      jml1: r.total1,
       rank: currentRank,
       needsShootoff,
       shootoffScore: ex?.shootoffScore || null,
@@ -824,7 +934,7 @@ async function updateCategoryRankings(eventId: string, categoryId: string, tahap
 
   // Eksekusi dalam 1 single multi-row INSERT query (jauh lebih cepat daripada loop individual)
   if (newRankingsBatch.length > 0) {
-    await db.insert(rankings).values(newRankingsBatch);
+    await txClient.insert(rankings).values(newRankingsBatch);
   }
 }
 

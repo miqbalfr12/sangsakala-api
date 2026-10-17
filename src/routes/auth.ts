@@ -77,8 +77,10 @@ const handleLogin = async (c: any) => {
   }
 
   // B. Cari di Cache Memory atau Database Panitia
+  const reqRole = role ? role.toLowerCase().trim() : undefined;
+  const cacheKey = `${pin}:${reqRole || "any"}`;
   let matchedUser: typeof panitiaUsers.$inferSelect | null = null;
-  const cached = pinVerificationCache.get(pin);
+  const cached = pinVerificationCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     matchedUser = cached.user;
   } else {
@@ -86,12 +88,35 @@ const handleLogin = async (c: any) => {
       where: eq(panitiaUsers.status, "active"),
     });
 
-    for (const p of activePanitia) {
+    // Urutkan kandidat: prioritaskan user yang rolenya cocok persis dengan requested role
+    const sortedPanitia = [...activePanitia].sort((a, b) => {
+      if (reqRole) {
+        const aRole = (a.role || "").toLowerCase().trim();
+        const bRole = (b.role || "").toLowerCase().trim();
+        const aMatch = aRole === reqRole;
+        const bMatch = bRole === reqRole;
+        if (aMatch && !bMatch) return -1;
+        if (!aMatch && bMatch) return 1;
+      }
+      return 0;
+    });
+
+    for (const p of sortedPanitia) {
       const isMatch = await bcrypt.compare(pin, p.pinHash);
       if (isMatch) {
+        // Jika reqRole diminta, pastikan user ini kompatibel jika ada multiple match
+        const pRole = (p.role || "").toLowerCase().trim();
+        const isMasterOrAdmin = pRole === "master" || pRole === "admin" || pRole === "runner_admin";
+        const isRunnerReq = reqRole === "runner" && (pRole === "runner" || isMasterOrAdmin);
+
+        if (reqRole && !isMasterOrAdmin && !isRunnerReq && pRole !== reqRole) {
+          // PIN cocok tapi role beda, cari lagi siapa tahu ada user lain dengan PIN sama yang role-nya pas
+          continue;
+        }
+
         matchedUser = p;
-        // Simpan di cache 5 menit
-        pinVerificationCache.set(pin, { user: p, expiresAt: Date.now() + 5 * 60 * 1000 });
+        // Simpan di cache 5 menit dengan compound key
+        pinVerificationCache.set(cacheKey, { user: p, expiresAt: Date.now() + 5 * 60 * 1000 });
         break;
       }
     }

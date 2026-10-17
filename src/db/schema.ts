@@ -88,6 +88,13 @@ export const eventCategories = pgTable("event_categories", {
   gelombangAduan: integer("gelombang_aduan").notNull().default(1),
   isAduanLocked: boolean("is_aduan_locked").notNull().default(true), // true = DRAFT, false = PUBLISHED
   aduanRoundsConfig: jsonb("aduan_rounds_config"),
+  rambahanAduanConfig: jsonb("rambahan_aduan_config"),
+
+  // Konfigurasi Target Face (Ring 6 FESPATI, Ring 5 Tradisional, Mega Mendung 1..10, Ring Puta 1..2, Puta M/1)
+  targetFaceType: text("target_face_type").notNull().default("RING_6"), // "RING_6" | "RING_5" | "MEGA_MENDUNG" | "RING_PUTA" | "PUTA"
+  innerBullseyeVal: integer("inner_bullseye_val").default(6), // 6 (+ Ring 6), 5 (+ Ring 5), null (Mega Mendung, Ring Puta, Puta)
+  scoreRangeMin: integer("score_range_min").notNull().default(1),
+  scoreRangeMax: integer("score_range_max").notNull().default(6),
 
   // Harga Kategori (Default 185.000, Official 65.000, Demo 10.000)
   price: integer("price").notNull().default(185000),
@@ -252,9 +259,17 @@ export const scoreRecords = pgTable(
     rambahanNumber: integer("rambahan_number").notNull(),
     scores: text("scores").array().notNull(), // ["10", "9", "8", "7", "6", "M", "+"]
     total: integer("total").notNull(),
-    jml5: integer("jml5").default(0),
-    jml6: integer("jml6").default(0),
     jmlPlus: integer("jml_plus").default(0),
+    jml10: integer("jml10").default(0),
+    jml9: integer("jml9").default(0),
+    jml8: integer("jml8").default(0),
+    jml7: integer("jml7").default(0),
+    jml6: integer("jml6").default(0),
+    jml5: integer("jml5").default(0),
+    jml4: integer("jml4").default(0),
+    jml3: integer("jml3").default(0),
+    jml2: integer("jml2").default(0),
+    jml1: integer("jml1").default(0),
     photoUrl: text("photo_url"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -289,8 +304,16 @@ export const rankings = pgTable(
     tahap: text("tahap").notNull(), // KUALIFIKASI | ELIMINASI
     totalSkor: integer("total_skor").notNull().default(0),
     jmlPlus: integer("jml_plus").notNull().default(0),
+    jml10: integer("jml10").notNull().default(0),
+    jml9: integer("jml9").notNull().default(0),
+    jml8: integer("jml8").notNull().default(0),
+    jml7: integer("jml7").notNull().default(0),
     jml6: integer("jml6").notNull().default(0),
     jml5: integer("jml5").notNull().default(0),
+    jml4: integer("jml4").notNull().default(0),
+    jml3: integer("jml3").notNull().default(0),
+    jml2: integer("jml2").notNull().default(0),
+    jml1: integer("jml1").notNull().default(0),
     rank: integer("rank").notNull(),
     needsShootoff: boolean("needs_shootoff").default(false),
     shootoffScore: text("shootoff_score"),
@@ -333,6 +356,9 @@ export const aduanMatches = pgTable("aduan_matches", {
   shootoffClosest: text("shootoff_closest"), // "A" | "B"
   winnerId: uuid("winner_id").references(() => participants.id),
   status: text("status").notNull().default("PENDING"), // PENDING | ONGOING | DONE | BYE
+  finalizedRambahan: integer("finalized_rambahan").default(2),
+  isEarlyFinalized: boolean("is_early_finalized").notNull().default(false),
+  finalizedBy: text("finalized_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -374,7 +400,7 @@ export const gasSyncLog = pgTable("gas_sync_log", {
 export const activityLogs = pgTable("activity_logs", {
   id: uuid("id").defaultRandom().primaryKey(),
   eventId: uuid("event_id").references(() => events.id),
-  userId: uuid("user_id").references(() => panitiaUsers.id),
+  userId: uuid("user_id").references(() => panitiaUsers.id, { onDelete: "set null" }),
   userName: text("user_name"),
   action: text("action").notNull(), // "login", "edit_name", "validate_payment", dll
   detail: jsonb("detail"),
