@@ -57,7 +57,8 @@ sangsakala-api/
 │   │   └── migrate-sheet.ts   # [ARSIP] Skrip one-off migrasi data dari Google Sheets → PostgreSQL
 │   │
 │   ├── lib/                    # [DOMAIN UTILITIES] Fungsi bisnis & helper tanpa HTTP concern
-│   │   ├── scoring.ts          # 🎯 ENGINE FESPATI: parseArrow() & calculateRambahanScores()
+│   │   ├── scoring.ts          # 🎯 UNIVERSAL SCORING ENGINE: parseArrow(), calculateRambahanScores(), compareTieBreaker(), compareAduanTieBreaker() (5 target faces: RING_6, RING_5, MEGA_MENDUNG, RING_PUTA, PUTA)
+│   │   ├── aduanAdvance.ts     # 🏆 BRACKET AUTO-ADVANCEMENT: autoAdvanceAduanBracket() & getBracketAdvancementRoute() (Persistent DB feeder: Semifinal -> Final Emas & Juara 3)
 │   │   ├── singleFlight.ts     # ⚡ ANTI-THUNDERING HERD: SingleFlight<T> generic class
 │   │   ├── gbt.ts              # 🗺️ ALOKASI LAPANGAN: calculateSlot() & autoPackCategoryGBT()
 │   │   ├── aduanPlan.ts        # 🏆 BAGAN ADUAN: buildAduanRoundsPlan() — generate bracket H2H
@@ -294,10 +295,17 @@ sequenceDiagram
 
     API->>DB: UPDATE score_queue SET status="DONE", dataEntryName, scores, completedAt WHERE id=queueId
 
+    Note over API,DB: Seluruh mutasi di bawah dibungkus dalam db.transaction(async (tx) => ...)
     alt Tahap = ADUAN (head-to-head match)
         API->>DB: SELECT aduan_matches WHERE categoryId, round = aduanRoundName, (partA OR partB) = participantId
-        API->>DB: SELECT SUM(score_records.total) WHERE participantId, categoryId, tahap [agregat skor aduan]
-        API->>DB: UPDATE aduan_matches SET scoreA/scoreB, winnerId, status
+        API->>DB: SELECT SUM(score_records.total), SUM(jml_plus), SUM(jml10..jml1) [Agregat Kumulatif Seluruh Rambahan Aktif]
+        API->>Scoring: compareAduanTieBreaker(scoreA, scoreB, targetFaceType)
+        Note over API: Dynamic Winner Switching: Jika skor R2 membalikkan total, winnerId otomatis beralih
+        API->>DB: UPDATE aduan_matches SET scoreA/scoreB, winnerId, status ("ONGOING" jika baru 1 atlet, "DONE" jika selesai)
+        opt Match berstatus DONE dan pemenang definitif
+            API->>DB: autoAdvanceAduanBracket(categoryId, matchNumber, winnerId, loserId, tx)
+            Note over DB: Otomatis isi participantA/B di match babak selanjutnya; Semifinal memajukan pemenang ke Final Emas dan atlet kalah ke Juara 3
+        end
     else Tahap = KUALIFIKASI atau ELIMINASI
         API->>API: updateCategoryRankings(eventId, categoryId, tahap, cutoffQuota)
         Note over API: Lihat Section 3.3.a di bawah untuk detail
