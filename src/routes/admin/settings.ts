@@ -476,6 +476,7 @@ settingsRouter.get("/certificate-config", async (c) => {
 
     return c.json({
       success: true,
+      eventId: event.id,
       eventSlug: event.slug,
       eventName: event.name,
       certificate: certConfig,

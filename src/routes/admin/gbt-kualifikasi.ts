@@ -511,6 +511,9 @@ gbtKualifikasiRouter.get("/category-sheet/:categoryId", async (c) => {
         quotaEliminasi: category.quotaEliminasi || 32,
         quotaAduan: category.quotaAduan || 16,
         penilaianAduan: category.penilaianAduan || "Akumulasi Total Skor",
+        targetFaceType: category.targetFaceType || "RING_6",
+        isEliminasiLocked: category.isEliminasiLocked,
+        isAduanLocked: category.isAduanLocked,
       },
       stats: {
         total: rows.length,
@@ -650,6 +653,15 @@ gbtKualifikasiRouter.patch("/categories/:id/settings", async (c) => {
     }
     if (body.isEliminasiDirect !== undefined) updateData.isEliminasiDirect = Boolean(body.isEliminasiDirect);
     if (body.isAduanDirect !== undefined) updateData.isAduanDirect = Boolean(body.isAduanDirect);
+
+    // Multi-Target Face & Flexible Aduan Configuration
+    if (body.targetFaceType !== undefined) {
+      updateData.targetFaceType = String(body.targetFaceType);
+      if (body.targetFaceType === "RING_5") updateData.innerBullseyeVal = 5;
+      else if (body.targetFaceType === "RING_6") updateData.innerBullseyeVal = 6;
+      else updateData.innerBullseyeVal = null;
+    }
+    if (body.rambahanAduanConfig !== undefined) updateData.rambahanAduanConfig = body.rambahanAduanConfig;
 
     const [updated] = await db
       .update(eventCategories)
