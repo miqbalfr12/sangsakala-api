@@ -1,7 +1,9 @@
 # 🏹 ARCH: `sangsakala-api` — Dokumen Arsitektur Internal
 
 > **Status**: Aktif (Living Document)
+> **Versi SemVer**: `v2.94.8`
 > **Tanggal Dibuat**: 25 September 2026
+> **Terakhir Diperbarui**: 21 Oktober 2026 (Gen-2 SSOT: Batch Multi-Rambahan Input Atomic Transaction, Round-Specific Aduan Finalize Filter, Universal Multi-Target Scoring)
 > **Penulis Analisis**: Senior Backend Developer (AI Agent)
 > **Scope**: HANYA `sangsakala-api`. Sub-project lain diabaikan penuh.
 > **Referensi Kode**: Seluruh analisis merujuk kode aktual yang dibaca dari filesystem.
