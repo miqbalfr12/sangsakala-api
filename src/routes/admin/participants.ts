@@ -8,7 +8,6 @@ import {
   participantCategories,
   scoreQueue,
   rankings,
-  gasSyncLog,
   activityLogs,
   panitiaUsers,
   scoreRecords,

@@ -41,7 +41,8 @@ export const eventCategories = pgTable("event_categories", {
     .notNull(),
   slug: text("slug").notNull(), // "u9-pa", "dewasa-pi"
   name: text("name").notNull(), // "U9 Putra", "Dewasa Putri"
-  spreadsheetId: text("spreadsheet_id"), // GAS category spreadsheet ID (fallback)
+  /** @deprecated Sisa migrasi GAS v1. Sistem Gen-2 100% PostgreSQL 16 SSOT */
+  spreadsheetId: text("spreadsheet_id"),
 
   // Konfigurasi Lapangan (G-BT)
   startGelombang: integer("start_gelombang").notNull().default(1),

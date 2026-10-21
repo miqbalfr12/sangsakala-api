@@ -8,7 +8,6 @@ import {
   participantCategories,
   scoreQueue,
   rankings,
-  gasSyncLog,
   activityLogs,
   panitiaUsers,
   scoreRecords,
@@ -86,11 +85,6 @@ statsRouter.get("/stats", async (c) => {
         )
       );
 
-    const failedSync = await db
-      .select({ count: sql<number>`count(*)` })
-      .from(gasSyncLog)
-      .where(eq(gasSyncLog.status, "FAILED"));
-
     const rawCategories = await db.query.eventCategories.findMany({
       where: eventId ? eq(eventCategories.eventId, eventId) : undefined,
     });
@@ -116,7 +110,7 @@ statsRouter.get("/stats", async (c) => {
         totalLunas: Number(totalLunas[0]?.count || 0),
         totalHadir: Number(totalHadir[0]?.count || 0),
         pendingQueue: Number(pendingQueue[0]?.count || 0),
-        failedSync: Number(failedSync[0]?.count || 0),
+        failedSync: 0,
         totalCategories: categories.length,
       },
       categories,
