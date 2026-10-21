@@ -608,8 +608,16 @@ inputRouter.post("/input", async (c) => {
             scores: primaryResult?.scores || [],
             totalRambahan: primaryResult?.total || 0,
             jmlPlus: primaryResult?.jmlPlus || 0,
+            jml10: primaryResult?.jml10 || 0,
+            jml9: primaryResult?.jml9 || 0,
+            jml8: primaryResult?.jml8 || 0,
+            jml7: primaryResult?.jml7 || 0,
             jml6: primaryResult?.jml6 || 0,
             jml5: primaryResult?.jml5 || 0,
+            jml4: primaryResult?.jml4 || 0,
+            jml3: primaryResult?.jml3 || 0,
+            jml2: primaryResult?.jml2 || 0,
+            jml1: primaryResult?.jml1 || 0,
             completedAt: new Date(),
           })
           .where(eq(scoreQueue.id, data.queueId))
@@ -636,8 +644,16 @@ inputRouter.post("/input", async (c) => {
               scores: primaryResult?.scores || [],
               totalRambahan: primaryResult?.total || 0,
               jmlPlus: primaryResult?.jmlPlus || 0,
+              jml10: primaryResult?.jml10 || 0,
+              jml9: primaryResult?.jml9 || 0,
+              jml8: primaryResult?.jml8 || 0,
+              jml7: primaryResult?.jml7 || 0,
               jml6: primaryResult?.jml6 || 0,
               jml5: primaryResult?.jml5 || 0,
+              jml4: primaryResult?.jml4 || 0,
+              jml3: primaryResult?.jml3 || 0,
+              jml2: primaryResult?.jml2 || 0,
+              jml1: primaryResult?.jml1 || 0,
               completedAt: new Date(),
             })
             .where(eq(scoreQueue.id, matchingQueues[0]!.id));

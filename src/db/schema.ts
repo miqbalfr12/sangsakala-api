@@ -228,10 +228,18 @@ export const scoreQueue = pgTable("score_queue", {
   runnerName: text("runner_name").notNull(),
   dataEntryName: text("data_entry_name"),
   status: text("status").notNull().default("PENDING"), // PENDING | DONE
-  scores: text("scores").array(), // ["X", "9", "8", "7", "6", "M"]
-  jml5: integer("jml5").default(0),
-  jml6: integer("jml6").default(0),
+  scores: text("scores").array(), // ["X", "9", "8", "7", "6", "M", "+"]
   jmlPlus: integer("jml_plus").default(0),
+  jml10: integer("jml10").default(0),
+  jml9: integer("jml9").default(0),
+  jml8: integer("jml8").default(0),
+  jml7: integer("jml7").default(0),
+  jml6: integer("jml6").default(0),
+  jml5: integer("jml5").default(0),
+  jml4: integer("jml4").default(0),
+  jml3: integer("jml3").default(0),
+  jml2: integer("jml2").default(0),
+  jml1: integer("jml1").default(0),
   totalRambahan: integer("total_rambahan").default(0),
   gasSynced: boolean("gas_synced").default(false),
   gasSyncError: text("gas_sync_error"),
