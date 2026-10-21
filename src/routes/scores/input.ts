@@ -348,7 +348,7 @@ async function verifyDataEntryAccess(c: any, pin?: string): Promise<{ authorized
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const token = authHeader.substring(7);
     const decoded = verifyAccessToken(token);
-    const allowedRoles = ["admin", "superadmin", "master", "scorer", "wasit", "data-entry"];
+    const allowedRoles = ["master", "admin", "data-entry", "runner_admin"];
     if (decoded && allowedRoles.includes((decoded.role || "").toLowerCase())) {
       return { authorized: true, name: decoded.name || "Admin" };
     }

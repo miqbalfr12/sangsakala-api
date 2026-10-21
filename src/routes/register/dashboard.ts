@@ -137,7 +137,7 @@ dashboardRouter.post("/dashboard-data", async (c) => {
     let isAuthorizedAdmin = false;
     if (authHeader && authHeader.startsWith("Bearer ")) {
       const decoded = verifyAccessToken(authHeader.substring(7));
-      if (decoded && ["admin", "master", "superadmin"].includes((decoded.role || "").toLowerCase())) {
+      if (decoded && ["admin", "master"].includes((decoded.role || "").toLowerCase())) {
         isAuthorizedAdmin = true;
       }
     }
