@@ -141,7 +141,13 @@ export const participants = pgTable("participants", {
   evaluationTag: text("evaluation_tag"), // "SELEKCAB" / "PELATDA" dll (Tag Evaluasi Penjaringan)
 
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+},
+(table) => [
+  index("idx_participants_event_order").on(table.eventId, table.orderId),
+  index("idx_participants_event_name").on(table.eventId, table.name),
+  index("idx_participants_whatsapp").on(table.whatsapp),
+]
+);
 
 // ==========================================
 // 4. PARTICIPANT CATEGORIES (Relasi Multi-Kategori)
