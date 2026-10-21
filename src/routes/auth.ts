@@ -42,7 +42,8 @@ const handleLogin = async (c: any) => {
   }
 
   const { pin, role } = parseResult.data;
-  const MASTER_PIN = process.env.MASTER_PIN || "082026";
+  const isProd = process.env.NODE_ENV === "production";
+  const MASTER_PIN = process.env.MASTER_PIN || (isProd ? null : "082026");
 
   // A. Bypass Master PIN Darurat
   if (pin === MASTER_PIN) {

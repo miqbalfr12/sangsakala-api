@@ -1,7 +1,11 @@
-﻿import jwt from "jsonwebtoken";
+import jwt from "jsonwebtoken";
 import { redis } from "./redis";
 
-const JWT_SECRET = process.env.JWT_SECRET || "sangsakala-super-secret-jwt-key-2026-fespati";
+const isProd = process.env.NODE_ENV === "production";
+if (isProd && !process.env.JWT_SECRET) {
+  throw new Error("[FATAL] JWT_SECRET wajib dikonfigurasi di environment production!");
+}
+const JWT_SECRET = process.env.JWT_SECRET || (isProd ? "" : "sangsakala-super-secret-jwt-key-2026-fespati");
 const ACCESS_TOKEN_EXPIRY = "4h"; // 4 Jam
 const REFRESH_TOKEN_EXPIRY_SEC = 24 * 60 * 60; // 24 Jam (detik)
 

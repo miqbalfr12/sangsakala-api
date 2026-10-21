@@ -12,6 +12,22 @@ import {
   paymentTransactions,
 } from "../../db/schema";
 import { eq, and, or, asc, desc, inArray, ilike } from "drizzle-orm";
+import { verifyAccessToken } from "../../lib/jwt";
+
+// Helper masking PII kontak pribadi untuk pencarian publik tanpa otentikasi (Task S1.4)
+function maskPhone(phone?: string | null): string {
+  if (!phone) return "-";
+  const clean = phone.trim();
+  if (clean.length <= 4) return "****";
+  return clean.slice(0, 4) + "****" + clean.slice(-3);
+}
+
+function maskEmail(email?: string | null): string {
+  if (!email || !email.includes("@")) return "-";
+  const [user, domain] = email.split("@");
+  const maskedUser = user.length > 2 ? user.slice(0, 2) + "***" : "***";
+  return `${maskedUser}@${domain}`;
+}
 
 export const dashboardRouter = new Hono();
 
@@ -49,14 +65,20 @@ dashboardRouter.post("/dashboard-data", async (c) => {
       });
     }
 
+    // Task S1.7: Wajibkan resolusi targetEvent; tolak query wildcard lintas event tanpa identifikasi
+    if (!targetEvent) {
+      return c.json({
+        success: false,
+        message: "Target event wajib disertakan melalui subdomain atau parameter event.",
+      }, 400);
+    }
+
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     const idCondition = isUuid
       ? or(eq(participants.id, id), eq(participants.uniqueId, id), eq(participants.orderId, id))
       : or(eq(participants.uniqueId, id), eq(participants.orderId, id));
 
-    const whereClause = targetEvent
-      ? and(idCondition, eq(participants.eventId, targetEvent.id))
-      : idCondition;
+    const whereClause = and(idCondition, eq(participants.eventId, targetEvent.id));
 
     let targetParts = await db.query.participants.findMany({
       where: whereClause,
@@ -73,9 +95,7 @@ dashboardRouter.post("/dashboard-data", async (c) => {
         ),
       });
       if (pcMatch) {
-        const certWhere = targetEvent
-          ? and(eq(participants.id, pcMatch.participantId), eq(participants.eventId, targetEvent.id))
-          : eq(participants.id, pcMatch.participantId);
+        const certWhere = and(eq(participants.id, pcMatch.participantId), eq(participants.eventId, targetEvent.id));
         targetParts = await db.query.participants.findMany({
           where: certWhere,
         });
@@ -84,34 +104,42 @@ dashboardRouter.post("/dashboard-data", async (c) => {
 
     if (targetParts.length === 0) {
       // Cek apakah ID terdaftar di event lain agar pesan penolakan jelas dan mendidik
-      if (targetEvent) {
-        const otherEventPart = await db.query.participants.findFirst({
-          where: idCondition,
+      const otherEventPart = await db.query.participants.findFirst({
+        where: idCondition,
+      });
+      if (otherEventPart && otherEventPart.eventId !== targetEvent.id) {
+        const otherEvent = await db.query.events.findFirst({
+          where: eq(events.id, otherEventPart.eventId),
         });
-        if (otherEventPart && otherEventPart.eventId !== targetEvent.id) {
-          const otherEvent = await db.query.events.findFirst({
-            where: eq(events.id, otherEventPart.eventId),
-          });
-          const otherName = otherEvent?.name || otherEvent?.slug || "event lain";
-          return c.json({
-            success: false,
-            message: `ID "${id}" terdaftar pada event "${otherName}", bukan pada event "${targetEvent.name}". Pastikan Anda mengakses dashboard pada domain/portal event yang sesuai.`,
-          }, 403);
-        }
+        const otherName = otherEvent?.name || otherEvent?.slug || "event lain";
+        return c.json({
+          success: false,
+          message: `ID "${id}" terdaftar pada event "${otherName}", bukan pada event "${targetEvent.name}". Pastikan Anda mengakses dashboard pada domain/portal event yang sesuai.`,
+        }, 403);
       }
       return c.json({ success: false, message: "Data tidak ditemukan." }, 404);
     }
 
-    // Jika id adalah uniqueId, cari semua peserta dalam orderId yang sama (agar kolektif utuh jika ada)
-    const orderId = targetParts[0].orderId;
+    // Task S1.4: Sanitasi IDOR data kontak rombongan
+    // Seluruh peserta order kolektif HANYA dimuat jika pemohon mencari menggunakan Order ID resmi.
+    // Jika dicari via uniqueId / nomor atlet, batasi hanya atlet tersebut untuk mencegah pemanenan data.
+    const cleanId = id.toString().trim();
+    const isDirectOrderLookup = Boolean(targetParts[0].orderId && cleanId.toLowerCase() === targetParts[0].orderId.toLowerCase());
     let allOrderParts = targetParts;
-    if (orderId) {
-      const orderWhere = targetEvent
-        ? and(eq(participants.orderId, orderId), eq(participants.eventId, targetEvent.id))
-        : eq(participants.orderId, orderId);
+    if (isDirectOrderLookup && targetParts[0].orderId) {
       allOrderParts = await db.query.participants.findMany({
-        where: orderWhere,
+        where: and(eq(participants.orderId, targetParts[0].orderId), eq(participants.eventId, targetEvent.id)),
       });
+    }
+
+    // Cek apakah pemohon menyertakan token Admin
+    const authHeader = c.req.header("Authorization");
+    let isAuthorizedAdmin = false;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const decoded = verifyAccessToken(authHeader.substring(7));
+      if (decoded && ["admin", "master", "superadmin"].includes((decoded.role || "").toLowerCase())) {
+        isAuthorizedAdmin = true;
+      }
     }
 
     // Ambil info Event dari participant atau targetEvent
@@ -670,14 +698,14 @@ dashboardRouter.post("/dashboard-data", async (c) => {
         "Asal Kontingen": p.kontingen || "-",
         "Asal Sekolah": p.asalSekolah || "-",
         "asalSekolah": p.asalSekolah || "",
-        "NISN": p.nisn || "",
-        "nisn": p.nisn || "",
+        "NISN": isAuthorizedAdmin || isDirectOrderLookup ? (p.nisn || "") : (p.nisn ? "****" : ""),
+        "nisn": isAuthorizedAdmin || isDirectOrderLookup ? (p.nisn || "") : (p.nisn ? "****" : ""),
         "No KTA": p.noKta || "",
         "noKta": p.noKta || "",
-        "WhatsApp": p.whatsapp || "-",
-        "No kontak": p.whatsapp || "-",
-        "Email": p.email || "-",
-        "Email Address": p.email || "-",
+        "WhatsApp": isAuthorizedAdmin || isDirectOrderLookup ? (p.whatsapp || "-") : maskPhone(p.whatsapp),
+        "No kontak": isAuthorizedAdmin || isDirectOrderLookup ? (p.whatsapp || "-") : maskPhone(p.whatsapp),
+        "Email": isAuthorizedAdmin || isDirectOrderLookup ? (p.email || "-") : maskEmail(p.email),
+        "Email Address": isAuthorizedAdmin || isDirectOrderLookup ? (p.email || "-") : maskEmail(p.email),
         "Jenis Kelamin": p.gender || "-",
         "Tanggal lahir": p.birthDate || "-",
         "Provinsi": p.provinsi || "-",

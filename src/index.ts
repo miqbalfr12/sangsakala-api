@@ -4,6 +4,20 @@ import { db, queryClient } from "./db";
 import { events } from "./db/schema";
 import { eq } from "drizzle-orm";
 
+// Task S1.3: Fail-Fast Startup Guard - Verifikasi secrets krusial sebelum service online
+const isProd = process.env.NODE_ENV === "production";
+const requiredEnvVars = ["DATABASE_URL", "JWT_SECRET", "MASTER_PIN"];
+for (const envKey of requiredEnvVars) {
+  if (!process.env[envKey]) {
+    if (isProd) {
+      console.error(`[FATAL] Fail-Fast: Environment variable '${envKey}' wajib dikonfigurasi di production!`);
+      process.exit(1);
+    } else {
+      console.warn(`[WARN] Missing '${envKey}', running with development fallback.`);
+    }
+  }
+}
+
 // Auto-ensure dynamic columns for event categories (isEliminasiDirect & isAduanDirect)
 (async () => {
   try {

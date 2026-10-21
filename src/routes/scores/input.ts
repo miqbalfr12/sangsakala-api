@@ -21,6 +21,7 @@ import {
 } from "../../lib/scoring";
 import { autoAdvanceAduanBracket } from "../../lib/aduanAdvance";
 import { verifyAccessToken } from "../../lib/jwt";
+import { verifyPanitiaAccess } from "../../lib/auth-helper";
 import bcrypt from "bcryptjs";
 import { eq, and, sql, desc, asc, or, inArray, ilike } from "drizzle-orm";
 import { buildAduanRoundsPlan } from "../../lib/aduanPlan";
@@ -341,14 +342,19 @@ inputRouter.get("/search-participants", async (c) => {
   }
 });
 
-// Helper Verifikasi Akses Data-Entry
+// Helper Verifikasi Akses Data-Entry (Task S1.5: Enforce strict RBAC & fail-fast)
 async function verifyDataEntryAccess(c: any, pin?: string): Promise<{ authorized: boolean; name: string }> {
   const authHeader = c.req.header("Authorization");
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const token = authHeader.substring(7);
     const decoded = verifyAccessToken(token);
-    if (decoded) {
+    const allowedRoles = ["admin", "superadmin", "master", "scorer", "wasit", "data-entry"];
+    if (decoded && allowedRoles.includes((decoded.role || "").toLowerCase())) {
       return { authorized: true, name: decoded.name || "Admin" };
+    }
+    // Jika token ada namun role tidak sah, tolak langsung
+    if (decoded) {
+      return { authorized: false, name: "" };
     }
   }
 
@@ -357,21 +363,16 @@ async function verifyDataEntryAccess(c: any, pin?: string): Promise<{ authorized
   }
 
   const cleanPin = pin.trim();
-  const MASTER_PIN = process.env.MASTER_PIN || "082026";
-  if (cleanPin === MASTER_PIN) {
+  const isProd = process.env.NODE_ENV === "production";
+  const MASTER_PIN = process.env.MASTER_PIN || (isProd ? null : "082026");
+  if (MASTER_PIN && cleanPin === MASTER_PIN) {
     return { authorized: true, name: "Admin Master (Bypass)" };
   }
 
-  const panitiaList = await db.query.panitiaUsers.findMany({
-    where: eq(panitiaUsers.status, "active"),
-  });
-
-  for (const user of panitiaList) {
-    if (user.role === "data-entry" || user.role === "master" || user.role === "admin") {
-      if (user.pinHash && (await bcrypt.compare(cleanPin, user.pinHash))) {
-        return { authorized: true, name: user.name };
-      }
-    }
+  // Gunakan verifyPanitiaAccess dengan compound caching dan rate-limiting IP (Task S1.2)
+  const authResult = await verifyPanitiaAccess(c, "data-entry", cleanPin);
+  if (authResult.authorized) {
+    return { authorized: true, name: authResult.userName };
   }
 
   return { authorized: false, name: "" };
@@ -486,6 +487,9 @@ inputRouter.post("/input", async (c) => {
 
     // 1. Eksekusi Seluruh Mutasi Database dalam Transaksi Atomik (Anti Partial-Write)
     await db.transaction(async (tx) => {
+      // 🔒 Task S1.8: Pessimistic Row-Level Lock pada participant untuk mengeliminasi race condition konkurensi skor simultan
+      await tx.execute(sql`SELECT id FROM ${participants} WHERE ${participants.id} = ${participant.id} FOR UPDATE`);
+
       // A. Simpan ke Tabel score_records & Catat Audit Log per Rambahan
       for (const item of rambahansToProcess) {
         const calc = calculateRambahanScores(
