@@ -56,7 +56,7 @@ export async function finalizeMatchEarly(matchId: string, finalizedBy: string = 
           and(
             eq(scoreRecords.participantId, pAId),
             eq(scoreRecords.categoryId, category.id),
-            ilike(scoreRecords.tahap, `%ADUAN%`)
+            ilike(scoreRecords.tahap, `%${match.round}%`)
           )
         )
     : [];
@@ -83,7 +83,7 @@ export async function finalizeMatchEarly(matchId: string, finalizedBy: string = 
           and(
             eq(scoreRecords.participantId, pBId),
             eq(scoreRecords.categoryId, category.id),
-            ilike(scoreRecords.tahap, `%ADUAN%`)
+            ilike(scoreRecords.tahap, `%${match.round}%`)
           )
         )
     : [];
@@ -213,7 +213,7 @@ export async function finalizeFinalRoundPodium(catId: string, finalizedBy: strin
         jml2: sql<number>`COALESCE(SUM(${scoreRecords.jml2}), 0)::int`,
         jml1: sql<number>`COALESCE(SUM(${scoreRecords.jml1}), 0)::int`,
         maxRambahan: sql<number>`COALESCE(MAX(${scoreRecords.rambahanNumber}), 1)::int`,
-      }).from(scoreRecords).where(and(eq(scoreRecords.participantId, pAId), eq(scoreRecords.categoryId, category.id), ilike(scoreRecords.tahap, `%ADUAN%`))) : [];
+      }).from(scoreRecords).where(and(eq(scoreRecords.participantId, pAId), eq(scoreRecords.categoryId, category.id), ilike(scoreRecords.tahap, `%FINAL EMAS%`))) : [];
 
       const aggB = pBId ? await db.select({
         total: sql<number>`COALESCE(SUM(${scoreRecords.total}), 0)::int`,
@@ -229,7 +229,7 @@ export async function finalizeFinalRoundPodium(catId: string, finalizedBy: strin
         jml2: sql<number>`COALESCE(SUM(${scoreRecords.jml2}), 0)::int`,
         jml1: sql<number>`COALESCE(SUM(${scoreRecords.jml1}), 0)::int`,
         maxRambahan: sql<number>`COALESCE(MAX(${scoreRecords.rambahanNumber}), 1)::int`,
-      }).from(scoreRecords).where(and(eq(scoreRecords.participantId, pBId), eq(scoreRecords.categoryId, category.id), ilike(scoreRecords.tahap, `%ADUAN%`))) : [];
+      }).from(scoreRecords).where(and(eq(scoreRecords.participantId, pBId), eq(scoreRecords.categoryId, category.id), ilike(scoreRecords.tahap, `%FINAL EMAS%`))) : [];
 
       const recA = aggA[0] || { total: 0, maxRambahan: 1 };
       const recB = aggB[0] || { total: 0, maxRambahan: 1 };
@@ -280,7 +280,7 @@ export async function finalizeFinalRoundPodium(catId: string, finalizedBy: strin
         jml2: sql<number>`COALESCE(SUM(${scoreRecords.jml2}), 0)::int`,
         jml1: sql<number>`COALESCE(SUM(${scoreRecords.jml1}), 0)::int`,
         maxRambahan: sql<number>`COALESCE(MAX(${scoreRecords.rambahanNumber}), 1)::int`,
-      }).from(scoreRecords).where(and(eq(scoreRecords.participantId, pAId), eq(scoreRecords.categoryId, category.id), ilike(scoreRecords.tahap, `%ADUAN%`))) : [];
+      }).from(scoreRecords).where(and(eq(scoreRecords.participantId, pAId), eq(scoreRecords.categoryId, category.id), or(ilike(scoreRecords.tahap, `%JUARA 3%`), ilike(scoreRecords.tahap, `%PEREBUTAN%`)))) : [];
 
       const aggB = pBId ? await db.select({
         total: sql<number>`COALESCE(SUM(${scoreRecords.total}), 0)::int`,
@@ -296,7 +296,7 @@ export async function finalizeFinalRoundPodium(catId: string, finalizedBy: strin
         jml2: sql<number>`COALESCE(SUM(${scoreRecords.jml2}), 0)::int`,
         jml1: sql<number>`COALESCE(SUM(${scoreRecords.jml1}), 0)::int`,
         maxRambahan: sql<number>`COALESCE(MAX(${scoreRecords.rambahanNumber}), 1)::int`,
-      }).from(scoreRecords).where(and(eq(scoreRecords.participantId, pBId), eq(scoreRecords.categoryId, category.id), ilike(scoreRecords.tahap, `%ADUAN%`))) : [];
+      }).from(scoreRecords).where(and(eq(scoreRecords.participantId, pBId), eq(scoreRecords.categoryId, category.id), or(ilike(scoreRecords.tahap, `%JUARA 3%`), ilike(scoreRecords.tahap, `%PEREBUTAN%`)))) : [];
 
       const recA = aggA[0] || { total: 0, maxRambahan: 1 };
       const recB = aggB[0] || { total: 0, maxRambahan: 1 };
