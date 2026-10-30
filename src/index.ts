@@ -81,8 +81,205 @@ for (const envKey of requiredEnvVars) {
       ALTER TABLE activity_logs DROP CONSTRAINT IF EXISTS activity_logs_user_id_panitia_users_id_fk;
       ALTER TABLE activity_logs ADD CONSTRAINT activity_logs_user_id_panitia_users_id_fk 
         FOREIGN KEY (user_id) REFERENCES panitia_users(id) ON DELETE SET NULL;
+
+      -- =========================================================
+      -- MODUL KEUANGAN SANGSAKALA (fin_*) - PostgreSQL 16 DDL
+      -- =========================================================
+      CREATE TABLE IF NOT EXISTS fin_organizations (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        legal_name TEXT,
+        address TEXT,
+        contact_person TEXT,
+        phone TEXT,
+        email TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_event_organizations (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL REFERENCES fin_organizations(id) ON DELETE RESTRICT,
+        event_id UUID NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
+        role TEXT NOT NULL DEFAULT 'host',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_users (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL REFERENCES fin_organizations(id) ON DELETE RESTRICT,
+        full_name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        phone TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_user_roles (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL REFERENCES fin_users(id) ON DELETE CASCADE,
+        organization_id UUID NOT NULL REFERENCES fin_organizations(id) ON DELETE RESTRICT,
+        event_id UUID REFERENCES events(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_accounts (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL REFERENCES fin_organizations(id) ON DELETE RESTRICT,
+        event_id UUID REFERENCES events(id) ON DELETE SET NULL,
+        account_type TEXT NOT NULL,
+        bank_name TEXT NOT NULL,
+        account_number TEXT NOT NULL,
+        account_holder TEXT NOT NULL,
+        currency TEXT NOT NULL DEFAULT 'IDR',
+        current_balance NUMERIC(15,2) NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_budgets (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL REFERENCES fin_organizations(id) ON DELETE RESTRICT,
+        event_id UUID REFERENCES events(id) ON DELETE SET NULL,
+        category_name TEXT NOT NULL,
+        allocated_amount NUMERIC(15,2) NOT NULL,
+        committed_amount NUMERIC(15,2) NOT NULL DEFAULT 0,
+        actual_paid_amount NUMERIC(15,2) NOT NULL DEFAULT 0,
+        notes TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_transactions (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL REFERENCES fin_organizations(id) ON DELETE RESTRICT,
+        event_id UUID REFERENCES events(id) ON DELETE RESTRICT,
+        transaction_number TEXT NOT NULL UNIQUE,
+        transaction_type TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        budget_id UUID REFERENCES fin_budgets(id) ON DELETE RESTRICT,
+        account_id UUID REFERENCES fin_accounts(id) ON DELETE RESTRICT,
+        amount NUMERIC(15,2) NOT NULL,
+        transaction_date TIMESTAMPTZ NOT NULL,
+        status TEXT NOT NULL,
+        payment_method TEXT NOT NULL,
+        payment_reference TEXT,
+        proof_file_url TEXT,
+        notes TEXT,
+        created_by_id UUID REFERENCES fin_users(id) ON DELETE RESTRICT,
+        approved_by_id UUID REFERENCES fin_users(id) ON DELETE RESTRICT,
+        paid_by_id UUID REFERENCES fin_users(id) ON DELETE RESTRICT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_expense_requests (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        transaction_id UUID NOT NULL UNIQUE REFERENCES fin_transactions(id) ON DELETE RESTRICT,
+        vendor_name TEXT,
+        destination_bank TEXT NOT NULL,
+        destination_account TEXT NOT NULL,
+        destination_holder TEXT NOT NULL,
+        requested_amount NUMERIC(15,2) NOT NULL,
+        approved_amount NUMERIC(15,2),
+        rejection_reason TEXT,
+        revision_notes TEXT,
+        invoice_file_url TEXT,
+        receipt_file_url TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_fee_submissions (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        transaction_id UUID NOT NULL UNIQUE REFERENCES fin_transactions(id) ON DELETE RESTRICT,
+        recipient_name TEXT NOT NULL,
+        role_title TEXT NOT NULL,
+        working_days INTEGER NOT NULL DEFAULT 1,
+        rate_per_day NUMERIC(15,2) NOT NULL,
+        total_fee NUMERIC(15,2) NOT NULL,
+        signature_url TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_journals (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL REFERENCES fin_organizations(id) ON DELETE RESTRICT,
+        event_id UUID REFERENCES events(id) ON DELETE RESTRICT,
+        journal_number TEXT NOT NULL UNIQUE,
+        transaction_id UUID NOT NULL REFERENCES fin_transactions(id) ON DELETE RESTRICT,
+        journal_date TIMESTAMPTZ NOT NULL,
+        account_debit TEXT NOT NULL,
+        account_credit TEXT NOT NULL,
+        amount NUMERIC(15,2) NOT NULL,
+        description TEXT NOT NULL,
+        is_reversal BOOLEAN NOT NULL DEFAULT false,
+        reversed_journal_id UUID,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_bank_reconciliations (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        account_id UUID NOT NULL REFERENCES fin_accounts(id) ON DELETE RESTRICT,
+        statement_date DATE NOT NULL,
+        statement_balance NUMERIC(15,2) NOT NULL,
+        system_balance NUMERIC(15,2) NOT NULL,
+        difference_amount NUMERIC(15,2) NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        notes TEXT,
+        closed_at TIMESTAMPTZ,
+        closed_by_id UUID REFERENCES fin_users(id) ON DELETE RESTRICT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_audit_logs (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id UUID NOT NULL,
+        event_id UUID,
+        user_id UUID NOT NULL,
+        action TEXT NOT NULL,
+        entity_name TEXT NOT NULL,
+        entity_id UUID NOT NULL,
+        previous_data JSONB,
+        new_data JSONB,
+        reason TEXT,
+        ip_address TEXT,
+        user_agent TEXT,
+        timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      -- Seed Default Organization, Superadmin, & Accounts jika belum ada
+      DO $$
+      DECLARE
+        v_org_id UUID;
+        v_user_id UUID;
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM fin_users WHERE email = 'admin@sangsakala.com') THEN
+          INSERT INTO fin_organizations (code, name, contact_person, email, phone)
+          VALUES ('SANGSAKALA', 'Sangsakala Central Ecosystem', 'Kang Iqbal', 'admin@sangsakala.com', '0895396161325')
+          ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name
+          RETURNING id INTO v_org_id;
+
+          INSERT INTO fin_users (organization_id, full_name, email, phone, password_hash)
+          VALUES (v_org_id, 'Super Admin Keuangan', 'admin@sangsakala.com', '0895396161325', '$2b$10$09q0rNVH.WK6nitNuyXXG.DxjvUW4VatjKWTEZHDfd3aiAOOINkcu')
+          RETURNING id INTO v_user_id;
+
+          INSERT INTO fin_user_roles (user_id, organization_id, role)
+          VALUES 
+            (v_user_id, v_org_id, 'org_admin'),
+            (v_user_id, v_org_id, 'approver'),
+            (v_user_id, v_org_id, 'treasurer');
+
+          INSERT INTO fin_accounts (organization_id, account_type, bank_name, account_number, account_holder, current_balance)
+          VALUES 
+            (v_org_id, 'BANK', 'BSI', '7123456789', 'SANGSAKALA FESPATI', 0),
+            (v_org_id, 'CASH', 'KAS_TUNAI', 'CASH-01', 'Bendahara Pelaksana', 0);
+        END IF;
+      END $$;
     `);
-    console.log("✅ [DB Migration]: Kolom Target Face, Tie-Breaker, Early Finalize, & FK activity_logs siap.");
+    console.log("✅ [DB Migration]: Kolom Target Face, Tie-Breaker, Early Finalize, FK activity_logs, & Modul Keuangan (fin_*) siap.");
   } catch (err: any) {
     console.error("⚠️ [DB Migration Warning]:", err?.message);
   }
@@ -96,6 +293,7 @@ import { adminRouter } from "./routes/admin";
 import { removebgRouter } from "./routes/admin/removebg";
 import { registerRouter } from "./routes/register";
 import { ktaRouter } from "./routes/kta";
+import { financeRouter } from "./routes/finance";
 import { getActiveEvent, isUUID } from "./routes/admin/_helpers";
 import { logger, paymentLogger } from "./utils/logger";
 import pkg from "../package.json";
@@ -315,6 +513,8 @@ app.route("/admin/removebg", removebgRouter);
 app.route("/admin", adminRouter);
 app.route("/register", registerRouter);
 app.route("/kta", ktaRouter);
+app.route("/api/finance", financeRouter);
+app.route("/finance", financeRouter);
 
 // Global Error Handler
 app.onError((err, c) => {

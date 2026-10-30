@@ -10,6 +10,7 @@ import {
   date,
   index,
   unique,
+  numeric,
 } from "drizzle-orm/pg-core";
 
 // ==========================================
@@ -563,4 +564,213 @@ export const mailAliases = pgTable("mail_aliases", {
   sourceEmail: text("source_email").notNull(), // e.g. "info@sangsakala.com"
   destinationEmail: text("destination_email").notNull(), // e.g. "admin@sangsakala.com"
   isActive: boolean("is_active").notNull().default(true),
+});
+
+
+// ============================================================================
+// 🏛️ SANGSAKALA FINANCE MODULE SCHEMAS (fin_*) - SSOT PostgreSQL 16
+// ============================================================================
+
+// 20. Master Organisasi / Penyelenggara Finansial
+export const finOrganizations = pgTable("fin_organizations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  code: text("code").notNull().unique(), // e.g. "FESPATI-GARUT", "CSBC"
+  name: text("name").notNull(),
+  legalName: text("legal_name"),
+  address: text("address"),
+  contactPerson: text("contact_person"),
+  phone: text("phone"),
+  email: text("email"),
+  status: text("status").notNull().default("active"), // active | inactive
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 21. Hubungan Organisasi dengan Event
+export const finEventOrganizations = pgTable("fin_event_organizations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .references(() => finOrganizations.id, { onDelete: "restrict" })
+    .notNull(),
+  eventId: uuid("event_id")
+    .references(() => events.id, { onDelete: "restrict" })
+    .notNull(),
+  role: text("role").notNull().default("host"), // host | co-host | sponsor
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 22. User Keuangan & Role-Based Access
+export const finUsers = pgTable("fin_users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .references(() => finOrganizations.id, { onDelete: "restrict" })
+    .notNull(),
+  fullName: text("full_name").notNull(),
+  email: text("email").notNull().unique(),
+  phone: text("phone").notNull(),
+  passwordHash: text("password_hash").notNull(), // bcrypt
+  status: text("status").notNull().default("active"), // active | suspended
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const finUserRoles = pgTable("fin_user_roles", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id")
+    .references(() => finUsers.id, { onDelete: "cascade" })
+    .notNull(),
+  organizationId: uuid("organization_id")
+    .references(() => finOrganizations.id, { onDelete: "restrict" })
+    .notNull(),
+  eventId: uuid("event_id").references(() => events.id, { onDelete: "cascade" }), // null = hak akses global organisasi
+  role: text("role").notNull(), // approver | treasurer | applicant | auditor | org_admin
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 23. Rekening Kas / Bank Resmi
+export const finAccounts = pgTable("fin_accounts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .references(() => finOrganizations.id, { onDelete: "restrict" })
+    .notNull(),
+  eventId: uuid("event_id").references(() => events.id, { onDelete: "set null" }), // null = rekening umum organisasi
+  accountType: text("account_type").notNull(), // BANK | CASH | PAYMENT_GATEWAY
+  bankName: text("bank_name").notNull(), // "BCA", "BSI", "KAS_TUNAI", "DOKU_GATEWAY"
+  accountNumber: text("account_number").notNull(),
+  accountHolder: text("account_holder").notNull(),
+  currency: text("currency").notNull().default("IDR"),
+  currentBalance: numeric("current_balance", { precision: 15, scale: 2 }).notNull().default("0"),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 24. Pagu Anggaran (Budget Master)
+export const finBudgets = pgTable("fin_budgets", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .references(() => finOrganizations.id, { onDelete: "restrict" })
+    .notNull(),
+  eventId: uuid("event_id").references(() => events.id, { onDelete: "set null" }),
+  categoryName: text("category_name").notNull(), // "Logistik Lapangan", "Wasit & Juri", "Konsumsi", "Medali & Trofi"
+  allocatedAmount: numeric("allocated_amount", { precision: 15, scale: 2 }).notNull(),
+  committedAmount: numeric("committed_amount", { precision: 15, scale: 2 }).notNull().default("0"), // Dalam proses approval
+  actualPaidAmount: numeric("actual_paid_amount", { precision: 15, scale: 2 }).notNull().default("0"), // Sudah cair
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 25. Transaksi Keuangan Induk (Transactions Master)
+export const finTransactions = pgTable("fin_transactions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .references(() => finOrganizations.id, { onDelete: "restrict" })
+    .notNull(),
+  eventId: uuid("event_id").references(() => events.id, { onDelete: "restrict" }),
+  transactionNumber: text("transaction_number").notNull().unique(), // e.g. "INC-IHC-2026-0001", "EXP-IHC-2026-0001"
+  transactionType: text("transaction_type").notNull(), // INCOME | EXPENSE
+  sourceType: text("source_type").notNull(), // REGISTRATION | SPONSOR | DONATION | MERCHANDISE | LOGISTICS | FEE | OPERATIONAL
+  budgetId: uuid("budget_id").references(() => finBudgets.id, { onDelete: "restrict" }),
+  accountId: uuid("account_id").references(() => finAccounts.id, { onDelete: "restrict" }),
+  amount: numeric("amount", { precision: 15, scale: 2 }).notNull(),
+  transactionDate: timestamp("transaction_date", { withTimezone: true }).notNull(),
+  status: text("status").notNull(), // DRAFT | SUBMITTED | WAITING_APPROVAL | APPROVED | READY_TO_PAY | PAID | POSTED | REJECTED | CANCELLED
+  paymentMethod: text("payment_method").notNull(), // GATEWAY | TRANSFER_MANUAL | CASH
+  paymentReference: text("payment_reference"),
+  proofFileUrl: text("proof_file_url"),
+  notes: text("notes"),
+  createdById: uuid("created_by_id").references(() => finUsers.id, { onDelete: "restrict" }),
+  approvedById: uuid("approved_by_id").references(() => finUsers.id, { onDelete: "restrict" }),
+  paidById: uuid("paid_by_id").references(() => finUsers.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 26. Pengajuan Pengeluaran & Pengadaan (Expense Details)
+export const finExpenseRequests = pgTable("fin_expense_requests", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  transactionId: uuid("transaction_id")
+    .references(() => finTransactions.id, { onDelete: "restrict" })
+    .notNull()
+    .unique(),
+  vendorName: text("vendor_name"),
+  destinationBank: text("destination_bank").notNull(),
+  destinationAccount: text("destination_account").notNull(),
+  destinationHolder: text("destination_holder").notNull(),
+  requestedAmount: numeric("requested_amount", { precision: 15, scale: 2 }).notNull(),
+  approvedAmount: numeric("approved_amount", { precision: 15, scale: 2 }),
+  rejectionReason: text("rejection_reason"),
+  revisionNotes: text("revision_notes"),
+  invoiceFileUrl: text("invoice_file_url"),
+  receiptFileUrl: text("receipt_file_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 27. Pengajuan Fee Wasit / Panitia (Fee Submissions)
+export const finFeeSubmissions = pgTable("fin_fee_submissions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  transactionId: uuid("transaction_id")
+    .references(() => finTransactions.id, { onDelete: "restrict" })
+    .notNull()
+    .unique(),
+  recipientName: text("recipient_name").notNull(),
+  roleTitle: text("role_title").notNull(), // e.g. "Wasit Line", "Wasit Target", "Runner", "Scorer"
+  workingDays: integer("working_days").notNull().default(1),
+  ratePerDay: numeric("rate_per_day", { precision: 15, scale: 2 }).notNull(),
+  totalFee: numeric("total_fee", { precision: 15, scale: 2 }).notNull(),
+  signatureUrl: text("signature_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 28. Jurnal Keuangan Double-Entry & Reversal (Immutable Ledger)
+export const finJournals = pgTable("fin_journals", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id")
+    .references(() => finOrganizations.id, { onDelete: "restrict" })
+    .notNull(),
+  eventId: uuid("event_id").references(() => events.id, { onDelete: "restrict" }),
+  journalNumber: text("journal_number").notNull().unique(), // e.g. "JRN-IHC-2026-0001"
+  transactionId: uuid("transaction_id")
+    .references(() => finTransactions.id, { onDelete: "restrict" })
+    .notNull(),
+  journalDate: timestamp("journal_date", { withTimezone: true }).notNull(),
+  accountDebit: text("account_debit").notNull(), // Nama akun / COA debit
+  accountCredit: text("account_credit").notNull(), // Nama akun / COA kredit
+  amount: numeric("amount", { precision: 15, scale: 2 }).notNull(),
+  description: text("description").notNull(),
+  isReversal: boolean("is_reversal").notNull().default(false),
+  reversedJournalId: uuid("reversed_journal_id"), // Referensi jika jurnal pembatalan
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 29. Rekonsiliasi Bank (Bank Reconciliation)
+export const finBankReconciliations = pgTable("fin_bank_reconciliations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  accountId: uuid("account_id")
+    .references(() => finAccounts.id, { onDelete: "restrict" })
+    .notNull(),
+  statementDate: date("statement_date").notNull(),
+  statementBalance: numeric("statement_balance", { precision: 15, scale: 2 }).notNull(),
+  systemBalance: numeric("system_balance", { precision: 15, scale: 2 }).notNull(),
+  differenceAmount: numeric("difference_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+  status: text("status").notNull(), // BALANCED | DISCREPANCY | PENDING_REVIEW
+  notes: text("notes"),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedById: uuid("closed_by_id").references(() => finUsers.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 30. Immutable Audit Trail
+export const finAuditLogs = pgTable("fin_audit_logs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  eventId: uuid("event_id"),
+  userId: uuid("user_id").notNull(),
+  action: text("action").notNull(), // CREATE | SUBMIT | APPROVE | REJECT | PAY | POST | REVERSE
+  entityName: text("entity_name").notNull(), // "fin_transactions", "fin_budgets", dsb
+  entityId: uuid("entity_id").notNull(),
+  previousData: jsonb("previous_data"),
+  newData: jsonb("new_data"),
+  reason: text("reason"),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  timestamp: timestamp("timestamp", { withTimezone: true }).defaultNow().notNull(),
 });

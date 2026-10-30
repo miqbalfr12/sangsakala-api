@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.95.0] - 2026-10-30
+### Added
+- feat(finance): implementasi Modul Keuangan Sangsakala (Event Financial Management & Control System) berbasis SRS v1.0
+- feat(finance): penambahan 12 skema tabel Drizzle PostgreSQL 16 SSOT (`fin_*`) untuk organisasi, rekening kas, pagu anggaran, transaksi pengeluaran/pemasukan, fee wasit, jurnal double-entry, rekonsiliasi, dan audit log
+- feat(finance): backend router `/api/finance` dengan sub-router auth, organizations, budgets, expenses, fees, income, journals, dan reports
+- feat(finance): middleware otorisasi finansial `finAuthMiddleware` dengan pemisahan tugas ketat (Approver, Treasurer, Applicant, Auditor)
+- feat(finance): 4 guard anti-fraud (no approval no payment, dilarang self-approval, nominal bayar <= nominal disetujui, dan zero deletion / reversal-only)
+- feat(finance): auto-journaling pendaftaran atlet secara realtime pasca-sukses pembayaran via DOKU / verifikasi manual di `fulfillment.ts`
+
 ## [2.94.8] - 2026-10-21
 ### Changed
 - fix: filter babak spesifik pada agregasi skor aduanFinalizeService

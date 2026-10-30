@@ -20,6 +20,7 @@ import {
 import { autoPackCategoryGBT } from "../../lib/gbt";
 import { sendWhatsAppMessage } from "../../lib/wabot";
 import { isKtaAlreadyPaid } from "../../lib/kta-status";
+import { recordRegistrationIncome } from "../finance/income";
 import { eq, desc, sql, inArray } from "drizzle-orm";
 
 // ==========================================
@@ -549,6 +550,25 @@ _Sistem Notifikasi Otomatis Sangsakala_`;
     }
   } catch (wagErr) {
     console.warn("⚠️ [Fulfill Event] Error preparing panitia notification:", wagErr);
+  }
+
+  // 4. Auto-Journal ke Modul Keuangan Sangsakala (Realtime Income Entry)
+  try {
+    const finalAmount = paidAmount || outstandingBeforeFulfill || 0;
+    if (finalAmount > 0 && firstPart?.eventId) {
+      recordRegistrationIncome({
+        eventId: firstPart.eventId,
+        participantId: firstPart.id,
+        participantName: firstPart.koordinatorName || firstPart.name,
+        amount: finalAmount,
+        paymentReference: firstPart.orderId || targetId,
+        paymentMethod: options.paymentChannel?.toLowerCase().includes("manual") ? "MANUAL" : "DOKU_JOKUL",
+      }).catch((finErr) =>
+        console.warn("⚠️ [Fulfill Event] Gagal auto-jurnal ke modul keuangan:", finErr?.message)
+      );
+    }
+  } catch (finCatchErr: any) {
+    console.warn("⚠️ [Fulfill Event] Error trigger auto-jurnal keuangan:", finCatchErr?.message);
   }
 
   // 3. Peringatan Kelebihan Bayar (overpaid) ke WAG Panitia
