@@ -263,7 +263,7 @@ for (const envKey of requiredEnvVars) {
           RETURNING id INTO v_org_id;
 
           INSERT INTO fin_users (organization_id, full_name, email, phone, password_hash)
-          VALUES (v_org_id, 'Super Admin Keuangan', 'admin@sangsakala.com', '0895396161325', '$2b$10$09q0rNVH.WK6nitNuyXXG.DxjvUW4VatjKWTEZHDfd3aiAOOINkcu')
+          VALUES (v_org_id, 'Super Admin Keuangan', 'admin@sangsakala.com', '0895396161325', '$2b$10$QtV/wjQDSmVNaGmwArymRO4wseyuYKthkdQsCaz0KbMwg1v8kwQwW')
           RETURNING id INTO v_user_id;
 
           INSERT INTO fin_user_roles (user_id, organization_id, role)

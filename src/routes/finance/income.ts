@@ -19,6 +19,13 @@ import { recordFinAudit } from "./_audit";
 
 export const finIncomeRouter = new Hono();
 
+function parseToDate(val: any): Date {
+  if (!val) return new Date();
+  if (val instanceof Date) return val;
+  const d = new Date(val);
+  return isNaN(d.getTime()) ? new Date() : d;
+}
+
 // Helper: Penomoran Dokumen Pemasukan (INC-[ORG]-[TAHUN]-[0000X])
 async function generateIncomeNumber(orgCode: string): Promise<string> {
   const year = new Date().getFullYear();
@@ -382,6 +389,7 @@ finIncomeRouter.post(
       const eventName = eventNameMap.get(gTx.eventId) || "Turnamen";
       const txNumber = `INC-REG-${currentYear}-${(incSeq++).toString().padStart(5, "0")}`;
       const jrnNumber = `JRN-REG-${currentYear}-${(jrnSeq++).toString().padStart(5, "0")}`;
+      const gDate = parseToDate(gTx.createdAt);
 
       await db.transaction(async (tx) => {
         const [txRecord] = await tx
@@ -394,7 +402,7 @@ finIncomeRouter.post(
             sourceType: "REGISTRATION",
             accountId: targetAccount.id,
             amount: amt.toString(),
-            transactionDate: gTx.createdAt || new Date(),
+            transactionDate: gDate,
             status: "POSTED",
             paymentMethod: "GATEWAY",
             paymentReference: gTx.orderId,
@@ -410,7 +418,7 @@ finIncomeRouter.post(
           eventId: gTx.eventId,
           journalNumber: jrnNumber,
           transactionId: txRecord.id,
-          journalDate: gTx.createdAt || new Date(),
+          journalDate: gDate,
           accountDebit: `${targetAccount.bankName} - ${targetAccount.accountNumber}`,
           accountCredit: "Pendapatan Pendaftaran Peserta (Gateway)",
           amount: amt.toString(),
@@ -469,7 +477,7 @@ finIncomeRouter.post(
       const eventName = eventNameMap.get(mOrder.eventId) || "Turnamen";
       const txNumber = `INC-REG-${currentYear}-${(incSeq++).toString().padStart(5, "0")}`;
       const jrnNumber = `JRN-REG-${currentYear}-${(jrnSeq++).toString().padStart(5, "0")}`;
-      const txDate = mOrder.verifiedAt || mOrder.createdAt || new Date();
+      const txDate = parseToDate(mOrder.verifiedAt || mOrder.createdAt);
 
       await db.transaction(async (tx) => {
         const [txRecord] = await tx
