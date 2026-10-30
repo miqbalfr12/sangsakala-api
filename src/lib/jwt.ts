@@ -18,7 +18,8 @@ export interface UserTokenPayload {
 
 // 1. Buat Access Token
 export function signAccessToken(payload: UserTokenPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRY });
+  const { exp, iat, ...cleanPayload } = payload as any;
+  return jwt.sign(cleanPayload, JWT_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRY });
 }
 
 // 2. Buat Refresh Token & Simpan ke Redis

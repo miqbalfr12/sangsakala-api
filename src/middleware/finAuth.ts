@@ -17,7 +17,8 @@ export interface FinTokenPayload {
 }
 
 export function signFinToken(payload: FinTokenPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "8h" });
+  const { exp, iat, ...cleanPayload } = payload as any;
+  return jwt.sign(cleanPayload, JWT_SECRET, { expiresIn: "8h" });
 }
 
 export function verifyFinToken(token: string): FinTokenPayload | null {

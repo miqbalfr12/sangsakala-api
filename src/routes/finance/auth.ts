@@ -238,8 +238,10 @@ finAuthRouter.post("/switch-context", requireFinAuth, async (c) => {
   }
 
   const newPayload: FinTokenPayload = {
-    ...payload,
+    userId: payload.userId,
     organizationId: targetOrgId,
+    email: payload.email,
+    fullName: payload.fullName,
     activeRole: targetRole,
     activeEventId: eventId !== undefined ? eventId : payload.activeEventId,
   };
