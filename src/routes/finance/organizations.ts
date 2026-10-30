@@ -109,7 +109,22 @@ finOrganizationsRouter.post("/accounts", requireFinRole(["org_admin", "treasurer
   return c.json({ success: true, message: "Rekening / akun kas berhasil didaftarkan", data: newAcc }, 201);
 });
 
-// 4. GET /api/finance/organizations/users (Daftar user & role dalam organisasi)
+// 4. GET /api/finance/organizations/events (Daftar seluruh event turnamen)
+finOrganizationsRouter.get("/events", async (c) => {
+  const allEvents = await db
+    .select({
+      id: events.id,
+      slug: events.slug,
+      name: events.name,
+      status: events.status,
+    })
+    .from(events)
+    .orderBy(events.dateStart);
+
+  return c.json({ success: true, data: allEvents });
+});
+
+// 5. GET /api/finance/organizations/users (Daftar user & role dalam organisasi)
 finOrganizationsRouter.get("/users", requireFinRole(["org_admin", "approver"]), async (c) => {
   const payload = c.get("finPayload") as FinTokenPayload;
 
@@ -120,23 +135,43 @@ finOrganizationsRouter.get("/users", requireFinRole(["org_admin", "approver"]), 
       email: finUsers.email,
       phone: finUsers.phone,
       status: finUsers.status,
-      role: finUserRoles.role,
-      eventId: finUserRoles.eventId,
+      createdAt: finUsers.createdAt,
     })
     .from(finUsers)
-    .innerJoin(finUserRoles, eq(finUsers.id, finUserRoles.userId))
+    .where(eq(finUsers.organizationId, payload.organizationId));
+
+  const allRoles = await db
+    .select()
+    .from(finUserRoles)
     .where(eq(finUserRoles.organizationId, payload.organizationId));
 
-  return c.json({ success: true, data: users });
+  const allEvents = await db.select({ id: events.id, name: events.name }).from(events);
+  const eventMap = new Map(allEvents.map((e) => [e.id, e.name]));
+
+  const mapped = users.map((u) => {
+    const userRoles = allRoles
+      .filter((r) => r.userId === u.id)
+      .map((r) => ({
+        ...r,
+        eventName: r.eventId ? eventMap.get(r.eventId) || "Event Tertentu" : "Seluruh Event Organisasi",
+      }));
+    return {
+      ...u,
+      roles: userRoles,
+    };
+  });
+
+  return c.json({ success: true, data: mapped });
 });
 
-// 5. POST /api/finance/organizations/users (Tambah personil & tetapkan role)
+// 6. POST /api/finance/organizations/users (Tambah personil & tetapkan multi-role)
 const addUserSchema = z.object({
   fullName: z.string().min(2),
   email: z.string().email(),
   phone: z.string().min(8),
   password: z.string().min(6),
-  role: z.enum(["approver", "treasurer", "applicant", "auditor", "org_admin"]),
+  roles: z.array(z.enum(["approver", "treasurer", "applicant", "auditor", "org_admin"])).optional(),
+  role: z.enum(["approver", "treasurer", "applicant", "auditor", "org_admin"]).optional(),
   eventId: z.string().uuid().optional().nullable(),
 });
 
@@ -149,45 +184,150 @@ finOrganizationsRouter.post("/users", requireFinRole(["org_admin"]), async (c) =
     return c.json({ success: false, message: parse.error.issues[0].message }, 400);
   }
 
-  const { fullName, email, phone, password, role, eventId } = parse.data;
+  const { fullName, email, phone, password, roles: reqRoles, role, eventId } = parse.data;
+  const targetRoles = reqRoles && reqRoles.length > 0 ? reqRoles : role ? [role] : ["applicant"];
 
   // Cek apakah email sudah ada
   let [targetUser] = await db.select().from(finUsers).where(eq(finUsers.email, email.toLowerCase().trim())).limit(1);
 
-  if (!targetUser) {
-    const passwordHash = await bcrypt.hash(password, 10);
-    [targetUser] = await db
-      .insert(finUsers)
-      .values({
-        organizationId: payload.organizationId,
-        fullName,
-        email: email.toLowerCase().trim(),
-        phone,
-        passwordHash,
-      })
-      .returning();
+  if (targetUser) {
+    return c.json({ success: false, message: `Pengguna dengan email '${email}' sudah terdaftar` }, 400);
   }
 
-  // Tambahkan role
-  const [newRole] = await db
-    .insert(finUserRoles)
+  const passwordHash = await bcrypt.hash(password, 10);
+  [targetUser] = await db
+    .insert(finUsers)
     .values({
-      userId: targetUser.id,
       organizationId: payload.organizationId,
-      eventId: eventId || null,
-      role,
+      fullName,
+      email: email.toLowerCase().trim(),
+      phone,
+      passwordHash,
     })
     .returning();
+
+  // Tambahkan role-role terpilih
+  const roleValues = targetRoles.map((r) => ({
+    userId: targetUser.id,
+    organizationId: payload.organizationId,
+    eventId: eventId || null,
+    role: r,
+  }));
+
+  const insertedRoles = await db.insert(finUserRoles).values(roleValues).returning();
 
   await recordFinAudit({
     organizationId: payload.organizationId,
     eventId: eventId || null,
     userId: payload.userId,
     action: "CREATE",
-    entityName: "fin_user_roles",
-    entityId: newRole.id,
-    newData: { email, role, eventId },
+    entityName: "fin_users",
+    entityId: targetUser.id,
+    newData: { email, roles: targetRoles, eventId },
   });
 
-  return c.json({ success: true, message: `User berhasil ditambahkan dengan peran '${role}'`, data: targetUser }, 201);
+  return c.json(
+    {
+      success: true,
+      message: `Akun panitia berhasil dibuat dengan peran: ${targetRoles.join(", ")}`,
+      data: { ...targetUser, roles: insertedRoles },
+    },
+    201
+  );
+});
+
+// 7. POST /api/finance/organizations/users/:userId/reset-password
+finOrganizationsRouter.post("/users/:userId/reset-password", requireFinRole(["org_admin"]), async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const userId = c.req.param("userId");
+  const body = await c.req.json().catch(() => ({}));
+  const newPassword = body.newPassword;
+
+  if (!newPassword || typeof newPassword !== "string" || newPassword.length < 6) {
+    return c.json({ success: false, message: "Kata sandi baru minimal 6 karakter" }, 400);
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, 10);
+  await db
+    .update(finUsers)
+    .set({ passwordHash, updatedAt: new Date() })
+    .where(and(eq(finUsers.id, userId), eq(finUsers.organizationId, payload.organizationId)));
+
+  await recordFinAudit({
+    organizationId: payload.organizationId,
+    userId: payload.userId,
+    action: "UPDATE",
+    entityName: "fin_users",
+    entityId: userId,
+    newData: { action: "RESET_PASSWORD" },
+  });
+
+  return c.json({ success: true, message: "Kata sandi pengguna berhasil diperbarui" });
+});
+
+// 8. POST /api/finance/organizations/users/:userId/status
+finOrganizationsRouter.post("/users/:userId/status", requireFinRole(["org_admin"]), async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const userId = c.req.param("userId");
+  const body = await c.req.json().catch(() => ({}));
+  const status = body.status === "inactive" ? "inactive" : "active";
+
+  // Prevent self-deactivation
+  if (userId === payload.userId && status === "inactive") {
+    return c.json({ success: false, message: "Dilarang menonaktifkan akun sendiri" }, 400);
+  }
+
+  await db
+    .update(finUsers)
+    .set({ status, updatedAt: new Date() })
+    .where(and(eq(finUsers.id, userId), eq(finUsers.organizationId, payload.organizationId)));
+
+  await recordFinAudit({
+    organizationId: payload.organizationId,
+    userId: payload.userId,
+    action: "UPDATE",
+    entityName: "fin_users",
+    entityId: userId,
+    newData: { status },
+  });
+
+  return c.json({ success: true, message: `Status pengguna berhasil diubah menjadi '${status}'` });
+});
+
+// 9. POST /api/finance/organizations/users/:userId/roles
+finOrganizationsRouter.post("/users/:userId/roles", requireFinRole(["org_admin"]), async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const userId = c.req.param("userId");
+  const body = await c.req.json().catch(() => ({}));
+  const { roles: reqRoles, eventId } = body;
+
+  if (!Array.isArray(reqRoles) || reqRoles.length === 0) {
+    return c.json({ success: false, message: "Wajib memilih minimal satu peran" }, 400);
+  }
+
+  // Hapus role lama pada organisasi ini
+  await db
+    .delete(finUserRoles)
+    .where(and(eq(finUserRoles.userId, userId), eq(finUserRoles.organizationId, payload.organizationId)));
+
+  // Masukkan role-role baru
+  const newRoles = reqRoles.map((r: any) => ({
+    userId,
+    organizationId: payload.organizationId,
+    eventId: eventId || null,
+    role: r,
+  }));
+
+  const inserted = await db.insert(finUserRoles).values(newRoles).returning();
+
+  await recordFinAudit({
+    organizationId: payload.organizationId,
+    userId: payload.userId,
+    action: "UPDATE",
+    entityName: "fin_user_roles",
+    entityId: userId,
+    newData: { roles: reqRoles, eventId },
+  });
+
+  return c.json({ success: true, message: "Peran pengguna berhasil diperbarui", data: inserted });
 });
