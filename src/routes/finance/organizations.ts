@@ -10,10 +10,10 @@ import {
   finEventOrganizations,
   events,
 } from "../../db/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, inArray } from "drizzle-orm";
 import { requireFinAuth, requireFinRole, FinTokenPayload } from "../../middleware/finAuth";
 import { recordFinAudit } from "./_audit";
-import { PLATFORM_SUPERADMIN_EMAILS } from "./auth";
+import { PLATFORM_SUPERADMIN_EMAILS, isUserPlatformAdmin } from "./auth";
 
 export const finOrganizationsRouter = new Hono();
 
@@ -87,9 +87,15 @@ finOrganizationsRouter.put("/current", requireFinRole(["org_admin"]), async (c) 
   return c.json({ success: true, message: "Profil organisasi berhasil diperbarui", data: updated });
 });
 
-// 1c. GET /api/finance/organizations/all (Daftar seluruh organisasi - Master Platform)
+// 1c. GET /api/finance/organizations/all (Daftar seluruh organisasi - Khusus Admin Sangsakala Finansial)
 finOrganizationsRouter.get("/all", async (c) => {
-  const payload = c.get("finPayload") as FinTokenPayload;
+  const user = c.get("finUser") as typeof finUsers.$inferSelect;
+  if (!isUserPlatformAdmin(user)) {
+    return c.json(
+      { success: false, message: "Akses ditolak: Hanya Admin Sangsakala Finansial yang berwenang mengakses katalog seluruh organisasi" },
+      403
+    );
+  }
 
   const allOrgs = await db
     .select()
@@ -126,6 +132,35 @@ finOrganizationsRouter.get("/all", async (c) => {
   return c.json({ success: true, data: results });
 });
 
+// 1c2. GET /api/finance/organizations/my (Daftar organisasi milik user aktif)
+finOrganizationsRouter.get("/my", async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const user = c.get("finUser") as typeof finUsers.$inferSelect;
+
+  if (isUserPlatformAdmin(user)) {
+    const allOrgs = await db
+      .select()
+      .from(finOrganizations)
+      .where(eq(finOrganizations.status, "active"))
+      .orderBy(finOrganizations.name);
+    return c.json({ success: true, data: allOrgs });
+  }
+
+  const roles = await db.select().from(finUserRoles).where(eq(finUserRoles.userId, payload.userId));
+  const userOrgIds = Array.from(new Set(roles.map((r) => r.organizationId)));
+  if (userOrgIds.length === 0) {
+    return c.json({ success: true, data: [] });
+  }
+
+  const myOrgs = await db
+    .select()
+    .from(finOrganizations)
+    .where(inArray(finOrganizations.id, userOrgIds))
+    .orderBy(finOrganizations.name);
+
+  return c.json({ success: true, data: myOrgs });
+});
+
 // 1d. POST /api/finance/organizations (Platform Super Admin mendaftarkan organisasi baru)
 const createOrgSchema = z.object({
   code: z.string().min(2),
@@ -139,9 +174,12 @@ const createOrgSchema = z.object({
 
 finOrganizationsRouter.post("/", async (c) => {
   const payload = c.get("finPayload") as FinTokenPayload;
-  const isSuper = PLATFORM_SUPERADMIN_EMAILS.includes(payload.email.toLowerCase());
-  if (!isSuper && payload.activeRole !== "org_admin") {
-    return c.json({ success: false, message: "Hanya Platform Super Admin yang dapat mendaftarkan organisasi baru" }, 403);
+  const user = c.get("finUser") as typeof finUsers.$inferSelect;
+  if (!isUserPlatformAdmin(user)) {
+    return c.json(
+      { success: false, message: "Akses ditolak: Hanya Admin Sangsakala Finansial yang dapat mendaftarkan organisasi baru" },
+      403
+    );
   }
 
   const body = await c.req.json().catch(() => ({}));
@@ -189,13 +227,6 @@ finOrganizationsRouter.post("/", async (c) => {
     status: "active",
   });
 
-  // Tautkan user pembuat (Platform Super Admin) dengan role org_admin di organisasi baru
-  await db.insert(finUserRoles).values({
-    userId: payload.userId,
-    organizationId: newOrg.id,
-    role: "org_admin",
-  });
-
   await recordFinAudit({
     organizationId: newOrg.id,
     userId: payload.userId,
@@ -215,11 +246,13 @@ const assignEventSchema = z.object({
 });
 
 finOrganizationsRouter.post("/:orgId/events", async (c) => {
-  const payload = c.get("finPayload") as FinTokenPayload;
+  const user = c.get("finUser") as typeof finUsers.$inferSelect;
   const orgId = c.req.param("orgId");
-  const isSuper = PLATFORM_SUPERADMIN_EMAILS.includes(payload.email.toLowerCase());
-  if (!isSuper && payload.activeRole !== "org_admin") {
-    return c.json({ success: false, message: "Akses ditolak" }, 403);
+  if (!isUserPlatformAdmin(user)) {
+    return c.json(
+      { success: false, message: "Akses ditolak: Hanya Admin Sangsakala Finansial yang dapat menugaskan turnamen ke organisasi" },
+      403
+    );
   }
 
   const body = await c.req.json().catch(() => ({}));
@@ -256,12 +289,14 @@ finOrganizationsRouter.post("/:orgId/events", async (c) => {
 
 // 1f. DELETE /api/finance/organizations/:orgId/events/:eventId (Lepas tautan turnamen)
 finOrganizationsRouter.delete("/:orgId/events/:eventId", async (c) => {
-  const payload = c.get("finPayload") as FinTokenPayload;
+  const user = c.get("finUser") as typeof finUsers.$inferSelect;
   const orgId = c.req.param("orgId");
   const eventId = c.req.param("eventId");
-  const isSuper = PLATFORM_SUPERADMIN_EMAILS.includes(payload.email.toLowerCase());
-  if (!isSuper && payload.activeRole !== "org_admin") {
-    return c.json({ success: false, message: "Akses ditolak" }, 403);
+  if (!isUserPlatformAdmin(user)) {
+    return c.json(
+      { success: false, message: "Akses ditolak: Hanya Admin Sangsakala Finansial yang dapat mencabut penugasan turnamen" },
+      403
+    );
   }
 
   await db

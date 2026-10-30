@@ -250,6 +250,10 @@ for (const envKey of requiredEnvVars) {
         timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      ALTER TABLE fin_users ADD COLUMN IF NOT EXISTS is_platform_admin BOOLEAN NOT NULL DEFAULT false;
+      UPDATE fin_users SET is_platform_admin = true WHERE email IN ('superadmin@sangsakala.com');
+      UPDATE fin_users SET is_platform_admin = false WHERE email = 'admin@sangsakala.com';
+
       -- Seed Default Organization, Superadmin, & Accounts jika belum ada
       DO $$
       DECLARE

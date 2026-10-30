@@ -610,6 +610,7 @@ export const finUsers = pgTable("fin_users", {
   phone: text("phone").notNull(),
   passwordHash: text("password_hash").notNull(), // bcrypt
   status: text("status").notNull().default("active"), // active | suspended
+  isPlatformAdmin: boolean("is_platform_admin").notNull().default(false), // Admin Sangsakala Finansial (Master Platform)
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

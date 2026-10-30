@@ -3,7 +3,7 @@ import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { db } from "../../db";
 import { finOrganizations, finUsers, finUserRoles, events } from "../../db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { signFinToken, requireFinAuth, FinTokenPayload } from "../../middleware/finAuth";
 import { recordFinAudit } from "./_audit";
 
@@ -11,9 +11,13 @@ export const finAuthRouter = new Hono();
 
 export const PLATFORM_SUPERADMIN_EMAILS = [
   "superadmin@sangsakala.com",
-  "owner@sangsakala.com",
-  "admin@sangsakala.com",
 ];
+
+export function isUserPlatformAdmin(user: { email?: string; isPlatformAdmin?: boolean | null }): boolean {
+  if (user.isPlatformAdmin === true) return true;
+  if (user.email && PLATFORM_SUPERADMIN_EMAILS.includes(user.email.toLowerCase().trim())) return true;
+  return false;
+}
 
 const loginSchema = z.object({
   email: z.string().email("Format email tidak valid"),
@@ -97,7 +101,7 @@ finAuthRouter.post("/login", async (c) => {
     .where(eq(finOrganizations.id, activeRoleItem.organizationId))
     .limit(1);
 
-  const isPlatformAdmin = PLATFORM_SUPERADMIN_EMAILS.includes(user.email.toLowerCase());
+  const isPlatformAdmin = isUserPlatformAdmin(user);
 
   return c.json({
     success: true,
@@ -214,7 +218,12 @@ finAuthRouter.get("/me", requireFinAuth, async (c) => {
   const roles = await db.select().from(finUserRoles).where(eq(finUserRoles.userId, user.id));
   const [org] = await db.select().from(finOrganizations).where(eq(finOrganizations.id, payload.organizationId)).limit(1);
 
-  const isPlatformAdmin = PLATFORM_SUPERADMIN_EMAILS.includes(user.email.toLowerCase());
+  const isPlatformAdmin = isUserPlatformAdmin(user);
+
+  const userOrgIds = Array.from(new Set(roles.map((r) => r.organizationId)));
+  const myOrganizations = userOrgIds.length > 0
+    ? await db.select().from(finOrganizations).where(inArray(finOrganizations.id, userOrgIds))
+    : [];
 
   return c.json({
     success: true,
@@ -226,6 +235,7 @@ finAuthRouter.get("/me", requireFinAuth, async (c) => {
       activeRole: payload.activeRole,
       isPlatformAdmin,
       organization: org || null,
+      myOrganizations,
       activeEventId: payload.activeEventId,
       allRoles: roles,
     },
@@ -235,19 +245,41 @@ finAuthRouter.get("/me", requireFinAuth, async (c) => {
 // 4. POST /api/finance/auth/switch-context (Ganti Role / Event Aktif / Organisasi)
 finAuthRouter.post("/switch-context", requireFinAuth, async (c) => {
   const payload = c.get("finPayload") as FinTokenPayload;
+  const user = c.get("finUser") as typeof finUsers.$inferSelect;
   const body = await c.req.json().catch(() => ({}));
   const { role, organizationId, eventId } = body;
 
-  const isPlatformAdmin = PLATFORM_SUPERADMIN_EMAILS.includes(payload.email.toLowerCase());
+  const isPlatformAdmin = isUserPlatformAdmin(user);
   const roles = await db.select().from(finUserRoles).where(eq(finUserRoles.userId, payload.userId));
 
   const targetOrgId = organizationId || payload.organizationId;
-  const targetRole = role || payload.activeRole;
 
-  // Pastikan user memang memiliki role tersebut di organisasi terkait, KECUALI jika platform super admin
-  const hasAccess = roles.some((r) => r.organizationId === targetOrgId && r.role === targetRole);
-  if (!hasAccess && !isPlatformAdmin && payload.activeRole !== "org_admin") {
-    return c.json({ success: false, message: "Anda tidak memiliki hak akses role tersebut pada organisasi ini" }, 403);
+  // Pastikan user berhak mengakses organisasi target:
+  // - Platform Admin: Bebas berpindah ke organisasi mana pun
+  // - Non-Platform Admin: WAJIB memiliki peran di fin_user_roles pada targetOrgId
+  const hasOrgAccess = roles.some((r) => r.organizationId === targetOrgId);
+  if (!hasOrgAccess && !isPlatformAdmin) {
+    return c.json(
+      { success: false, message: "Akses ditolak: Anda tidak memiliki wewenang pada organisasi ini" },
+      403
+    );
+  }
+
+  // Tentukan role pada organisasi target
+  let targetRole = role || payload.activeRole;
+  if (!isPlatformAdmin) {
+    const hasRoleAccess = roles.some((r) => r.organizationId === targetOrgId && r.role === targetRole);
+    if (!hasRoleAccess) {
+      const validRole = roles.find((r) => r.organizationId === targetOrgId);
+      if (validRole) {
+        targetRole = validRole.role;
+      } else {
+        return c.json(
+          { success: false, message: "Akses ditolak: Peran tidak valid untuk organisasi ini" },
+          403
+        );
+      }
+    }
   }
 
   const newPayload: FinTokenPayload = {
