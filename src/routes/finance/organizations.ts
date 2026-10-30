@@ -50,6 +50,42 @@ finOrganizationsRouter.get("/current", async (c) => {
   return c.json({ success: true, data: { ...org, linkedEvents } });
 });
 
+// 1b. PUT /api/finance/organizations/current (Update profil organisasi)
+const updateOrgSchema = z.object({
+  name: z.string().min(2).optional(),
+  legalName: z.string().optional().nullable(),
+  address: z.string().optional().nullable(),
+  contactPerson: z.string().optional().nullable(),
+  phone: z.string().optional().nullable(),
+  email: z.string().email().optional().nullable(),
+});
+
+finOrganizationsRouter.put("/current", requireFinRole(["org_admin"]), async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const body = await c.req.json().catch(() => ({}));
+  const parse = updateOrgSchema.safeParse(body);
+  if (!parse.success) {
+    return c.json({ success: false, message: parse.error.issues[0].message }, 400);
+  }
+
+  const [updated] = await db
+    .update(finOrganizations)
+    .set({ ...parse.data, updatedAt: new Date() })
+    .where(eq(finOrganizations.id, payload.organizationId))
+    .returning();
+
+  await recordFinAudit({
+    organizationId: payload.organizationId,
+    userId: payload.userId,
+    action: "UPDATE",
+    entityName: "fin_organizations",
+    entityId: payload.organizationId,
+    newData: parse.data,
+  });
+
+  return c.json({ success: true, message: "Profil organisasi berhasil diperbarui", data: updated });
+});
+
 // 2. GET /api/finance/organizations/accounts (Daftar rekening bank & kas)
 finOrganizationsRouter.get("/accounts", async (c) => {
   const payload = c.get("finPayload") as FinTokenPayload;
@@ -107,6 +143,55 @@ finOrganizationsRouter.post("/accounts", requireFinRole(["org_admin", "treasurer
   });
 
   return c.json({ success: true, message: "Rekening / akun kas berhasil didaftarkan", data: newAcc }, 201);
+});
+
+// 3b. POST /api/finance/organizations/accounts/:accountId (Update rekening kas/bank)
+const updateAccountSchema = z.object({
+  accountType: z.enum(["BANK", "CASH", "PAYMENT_GATEWAY"]).optional(),
+  bankName: z.string().min(2).optional(),
+  accountNumber: z.string().min(1).optional(),
+  accountHolder: z.string().min(2).optional(),
+  eventId: z.string().uuid().optional().nullable(),
+});
+
+finOrganizationsRouter.post("/accounts/:accountId", requireFinRole(["org_admin", "treasurer"]), async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const accountId = c.req.param("accountId");
+  const body = await c.req.json().catch(() => ({}));
+  const parse = updateAccountSchema.safeParse(body);
+  if (!parse.success) {
+    return c.json({ success: false, message: parse.error.issues[0].message }, 400);
+  }
+
+  const { accountType, bankName, accountNumber, accountHolder, eventId } = parse.data;
+  const updateData: any = { updatedAt: new Date() };
+  if (accountType) updateData.accountType = accountType;
+  if (bankName) updateData.bankName = bankName.toUpperCase();
+  if (accountNumber) updateData.accountNumber = accountNumber;
+  if (accountHolder) updateData.accountHolder = accountHolder;
+  if (eventId !== undefined) updateData.eventId = eventId;
+
+  const [updated] = await db
+    .update(finAccounts)
+    .set(updateData)
+    .where(and(eq(finAccounts.id, accountId), eq(finAccounts.organizationId, payload.organizationId)))
+    .returning();
+
+  if (!updated) {
+    return c.json({ success: false, message: "Rekening tidak ditemukan" }, 404);
+  }
+
+  await recordFinAudit({
+    organizationId: payload.organizationId,
+    eventId: updated.eventId || null,
+    userId: payload.userId,
+    action: "UPDATE",
+    entityName: "fin_accounts",
+    entityId: updated.id,
+    newData: updateData,
+  });
+
+  return c.json({ success: true, message: "Data rekening kas/bank berhasil diperbarui", data: updated });
 });
 
 // 4. GET /api/finance/organizations/events (Daftar seluruh event turnamen)

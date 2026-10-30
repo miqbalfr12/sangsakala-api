@@ -7,6 +7,7 @@ import { finFeesRouter } from "./fees";
 import { finIncomeRouter } from "./income";
 import { finJournalsRouter } from "./journals";
 import { finReportsRouter } from "./reports";
+import { finReconciliationsRouter } from "./reconciliations";
 
 export const financeRouter = new Hono();
 
@@ -19,6 +20,7 @@ financeRouter.route("/fees", finFeesRouter);
 financeRouter.route("/income", finIncomeRouter);
 financeRouter.route("/journals", finJournalsRouter);
 financeRouter.route("/reports", finReportsRouter);
+financeRouter.route("/reconciliations", finReconciliationsRouter);
 
 // Root Ping
 financeRouter.get("/", (c) => {
