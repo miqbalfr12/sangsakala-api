@@ -13,6 +13,7 @@ import {
 import { eq, and, sql } from "drizzle-orm";
 import { requireFinAuth, requireFinRole, FinTokenPayload } from "../../middleware/finAuth";
 import { recordFinAudit } from "./_audit";
+import { PLATFORM_SUPERADMIN_EMAILS } from "./auth";
 
 export const finOrganizationsRouter = new Hono();
 
@@ -84,6 +85,190 @@ finOrganizationsRouter.put("/current", requireFinRole(["org_admin"]), async (c) 
   });
 
   return c.json({ success: true, message: "Profil organisasi berhasil diperbarui", data: updated });
+});
+
+// 1c. GET /api/finance/organizations/all (Daftar seluruh organisasi - Master Platform)
+finOrganizationsRouter.get("/all", async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+
+  const allOrgs = await db
+    .select()
+    .from(finOrganizations)
+    .orderBy(finOrganizations.createdAt);
+
+  const results = await Promise.all(
+    allOrgs.map(async (org) => {
+      const linkedEvents = await db
+        .select({
+          id: events.id,
+          name: events.name,
+          slug: events.slug,
+          status: events.status,
+          role: finEventOrganizations.role,
+        })
+        .from(finEventOrganizations)
+        .innerJoin(events, eq(finEventOrganizations.eventId, events.id))
+        .where(eq(finEventOrganizations.organizationId, org.id));
+
+      const [accCount] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(finAccounts)
+        .where(eq(finAccounts.organizationId, org.id));
+
+      return {
+        ...org,
+        linkedEvents,
+        accountCount: accCount?.count || 0,
+      };
+    })
+  );
+
+  return c.json({ success: true, data: results });
+});
+
+// 1d. POST /api/finance/organizations (Platform Super Admin mendaftarkan organisasi baru)
+const createOrgSchema = z.object({
+  code: z.string().min(2),
+  name: z.string().min(2),
+  legalName: z.string().optional().nullable(),
+  address: z.string().optional().nullable(),
+  contactPerson: z.string().optional().nullable(),
+  phone: z.string().optional().nullable(),
+  email: z.string().email().optional().nullable(),
+});
+
+finOrganizationsRouter.post("/", async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const isSuper = PLATFORM_SUPERADMIN_EMAILS.includes(payload.email.toLowerCase());
+  if (!isSuper && payload.activeRole !== "org_admin") {
+    return c.json({ success: false, message: "Hanya Platform Super Admin yang dapat mendaftarkan organisasi baru" }, 403);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const parse = createOrgSchema.safeParse(body);
+  if (!parse.success) {
+    return c.json({ success: false, message: parse.error.issues[0].message }, 400);
+  }
+
+  const { code, name, legalName, address, contactPerson, phone, email } = parse.data;
+
+  // Cek apakah code unik
+  const [existing] = await db
+    .select()
+    .from(finOrganizations)
+    .where(eq(finOrganizations.code, code.toUpperCase().trim()))
+    .limit(1);
+
+  if (existing) {
+    return c.json({ success: false, message: `Kode organisasi '${code}' sudah digunakan` }, 400);
+  }
+
+  // Insert organisasi baru
+  const [newOrg] = await db
+    .insert(finOrganizations)
+    .values({
+      code: code.toUpperCase().trim(),
+      name: name.trim(),
+      legalName: legalName ? legalName.trim() : null,
+      address: address ? address.trim() : null,
+      contactPerson: contactPerson ? contactPerson.trim() : null,
+      phone: phone ? phone.trim() : null,
+      email: email ? email.toLowerCase().trim() : null,
+      status: "active",
+    })
+    .returning();
+
+  // Inisialisasi kas operasional default untuk organisasi baru
+  await db.insert(finAccounts).values({
+    organizationId: newOrg.id,
+    accountType: "CASH",
+    bankName: "KAS_TUNAI",
+    accountNumber: "CASH-01",
+    accountHolder: "Kas Tunai Bendahara",
+    currentBalance: "0",
+    status: "active",
+  });
+
+  // Tautkan user pembuat (Platform Super Admin) dengan role org_admin di organisasi baru
+  await db.insert(finUserRoles).values({
+    userId: payload.userId,
+    organizationId: newOrg.id,
+    role: "org_admin",
+  });
+
+  await recordFinAudit({
+    organizationId: newOrg.id,
+    userId: payload.userId,
+    action: "CREATE",
+    entityName: "fin_organizations",
+    entityId: newOrg.id,
+    newData: newOrg,
+  });
+
+  return c.json({ success: true, message: `Organisasi '${newOrg.name}' berhasil dibuat`, data: newOrg }, 201);
+});
+
+// 1e. POST /api/finance/organizations/:orgId/events (Tautkan turnamen ke organisasi)
+const assignEventSchema = z.object({
+  eventId: z.string().uuid(),
+  role: z.enum(["host", "co-host", "sponsor"]).default("host"),
+});
+
+finOrganizationsRouter.post("/:orgId/events", async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const orgId = c.req.param("orgId");
+  const isSuper = PLATFORM_SUPERADMIN_EMAILS.includes(payload.email.toLowerCase());
+  if (!isSuper && payload.activeRole !== "org_admin") {
+    return c.json({ success: false, message: "Akses ditolak" }, 403);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const parse = assignEventSchema.safeParse(body);
+  if (!parse.success) {
+    return c.json({ success: false, message: parse.error.issues[0].message }, 400);
+  }
+
+  const { eventId, role } = parse.data;
+
+  // Cek apakah sudah tertaut
+  const [existingLink] = await db
+    .select()
+    .from(finEventOrganizations)
+    .where(and(eq(finEventOrganizations.organizationId, orgId), eq(finEventOrganizations.eventId, eventId)))
+    .limit(1);
+
+  if (existingLink) {
+    await db
+      .update(finEventOrganizations)
+      .set({ role })
+      .where(eq(finEventOrganizations.id, existingLink.id));
+    return c.json({ success: true, message: "Peran turnamen diperbarui" });
+  }
+
+  await db.insert(finEventOrganizations).values({
+    organizationId: orgId,
+    eventId,
+    role,
+  });
+
+  return c.json({ success: true, message: "Turnamen berhasil ditautkan ke organisasi" });
+});
+
+// 1f. DELETE /api/finance/organizations/:orgId/events/:eventId (Lepas tautan turnamen)
+finOrganizationsRouter.delete("/:orgId/events/:eventId", async (c) => {
+  const payload = c.get("finPayload") as FinTokenPayload;
+  const orgId = c.req.param("orgId");
+  const eventId = c.req.param("eventId");
+  const isSuper = PLATFORM_SUPERADMIN_EMAILS.includes(payload.email.toLowerCase());
+  if (!isSuper && payload.activeRole !== "org_admin") {
+    return c.json({ success: false, message: "Akses ditolak" }, 403);
+  }
+
+  await db
+    .delete(finEventOrganizations)
+    .where(and(eq(finEventOrganizations.organizationId, orgId), eq(finEventOrganizations.eventId, eventId)));
+
+  return c.json({ success: true, message: "Tautan turnamen berhasil dilepas" });
 });
 
 // 2. GET /api/finance/organizations/accounts (Daftar rekening bank & kas)

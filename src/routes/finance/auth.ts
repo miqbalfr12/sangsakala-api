@@ -9,6 +9,12 @@ import { recordFinAudit } from "./_audit";
 
 export const finAuthRouter = new Hono();
 
+export const PLATFORM_SUPERADMIN_EMAILS = [
+  "superadmin@sangsakala.com",
+  "owner@sangsakala.com",
+  "admin@sangsakala.com",
+];
+
 const loginSchema = z.object({
   email: z.string().email("Format email tidak valid"),
   password: z.string().min(6, "Password minimal 6 karakter"),
@@ -91,6 +97,8 @@ finAuthRouter.post("/login", async (c) => {
     .where(eq(finOrganizations.id, activeRoleItem.organizationId))
     .limit(1);
 
+  const isPlatformAdmin = PLATFORM_SUPERADMIN_EMAILS.includes(user.email.toLowerCase());
+
   return c.json({
     success: true,
     message: "Login modul keuangan berhasil",
@@ -101,6 +109,7 @@ finAuthRouter.post("/login", async (c) => {
       fullName: user.fullName,
       phone: user.phone,
       activeRole: activeRoleItem.role,
+      isPlatformAdmin,
       organization: org || null,
       activeEventId: payload.activeEventId,
       allRoles: roles,
@@ -205,6 +214,8 @@ finAuthRouter.get("/me", requireFinAuth, async (c) => {
   const roles = await db.select().from(finUserRoles).where(eq(finUserRoles.userId, user.id));
   const [org] = await db.select().from(finOrganizations).where(eq(finOrganizations.id, payload.organizationId)).limit(1);
 
+  const isPlatformAdmin = PLATFORM_SUPERADMIN_EMAILS.includes(user.email.toLowerCase());
+
   return c.json({
     success: true,
     user: {
@@ -213,6 +224,7 @@ finAuthRouter.get("/me", requireFinAuth, async (c) => {
       fullName: user.fullName,
       phone: user.phone,
       activeRole: payload.activeRole,
+      isPlatformAdmin,
       organization: org || null,
       activeEventId: payload.activeEventId,
       allRoles: roles,
@@ -220,20 +232,21 @@ finAuthRouter.get("/me", requireFinAuth, async (c) => {
   });
 });
 
-// 4. POST /api/finance/auth/switch-context (Ganti Role / Event Aktif)
+// 4. POST /api/finance/auth/switch-context (Ganti Role / Event Aktif / Organisasi)
 finAuthRouter.post("/switch-context", requireFinAuth, async (c) => {
   const payload = c.get("finPayload") as FinTokenPayload;
   const body = await c.req.json().catch(() => ({}));
   const { role, organizationId, eventId } = body;
 
+  const isPlatformAdmin = PLATFORM_SUPERADMIN_EMAILS.includes(payload.email.toLowerCase());
   const roles = await db.select().from(finUserRoles).where(eq(finUserRoles.userId, payload.userId));
 
   const targetOrgId = organizationId || payload.organizationId;
   const targetRole = role || payload.activeRole;
 
-  // Pastikan user memang memiliki role tersebut di organisasi terkait
+  // Pastikan user memang memiliki role tersebut di organisasi terkait, KECUALI jika platform super admin
   const hasAccess = roles.some((r) => r.organizationId === targetOrgId && r.role === targetRole);
-  if (!hasAccess && payload.activeRole !== "org_admin") {
+  if (!hasAccess && !isPlatformAdmin && payload.activeRole !== "org_admin") {
     return c.json({ success: false, message: "Anda tidak memiliki hak akses role tersebut pada organisasi ini" }, 403);
   }
 
@@ -248,11 +261,14 @@ finAuthRouter.post("/switch-context", requireFinAuth, async (c) => {
 
   const newToken = signFinToken(newPayload);
 
+  const [targetOrg] = await db.select().from(finOrganizations).where(eq(finOrganizations.id, targetOrgId)).limit(1);
+
   return c.json({
     success: true,
-    message: "Konteks peran finansial berhasil diperbarui",
+    message: "Konteks peran dan organisasi finansial berhasil diperbarui",
     token: newToken,
     activeRole: targetRole,
+    organization: targetOrg || null,
     activeEventId: newPayload.activeEventId,
   });
 });
