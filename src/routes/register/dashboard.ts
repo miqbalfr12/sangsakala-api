@@ -65,6 +65,49 @@ dashboardRouter.post("/dashboard-data", async (c) => {
       });
     }
 
+    // Fallback resolusi otomatis jika targetEvent belum terisi tetapi ID / sertifikat unik ditemukan di database
+    if (!targetEvent && id) {
+      const cleanId = id.toString().trim();
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
+      const idCond = isUuid
+        ? or(eq(participants.id, cleanId), eq(participants.uniqueId, cleanId), eq(participants.orderId, cleanId))
+        : or(eq(participants.uniqueId, cleanId), eq(participants.orderId, cleanId));
+
+      const matchedParts = await db.query.participants.findMany({
+        where: idCond,
+        columns: { id: true, eventId: true },
+        limit: 2,
+      });
+
+      if (matchedParts.length === 1) {
+        targetEvent = await db.query.events.findFirst({
+          where: eq(events.id, matchedParts[0].eventId),
+        });
+      } else if (matchedParts.length === 0) {
+        // Coba cari dari nomor sertifikat di tabel participantCategories
+        const pcMatch = await db.query.participantCategories.findFirst({
+          where: or(
+            eq(participantCategories.certificateNumber, cleanId),
+            ilike(participantCategories.certificateNumber, `${cleanId}/%`),
+            ilike(participantCategories.certificateNumber, `%/${cleanId}/%`),
+            ilike(participantCategories.certificateNumber, `%${cleanId}%`)
+          ),
+          columns: { id: true, participantId: true },
+        });
+        if (pcMatch) {
+          const part = await db.query.participants.findFirst({
+            where: eq(participants.id, pcMatch.participantId),
+            columns: { id: true, eventId: true },
+          });
+          if (part) {
+            targetEvent = await db.query.events.findFirst({
+              where: eq(events.id, part.eventId),
+            });
+          }
+        }
+      }
+    }
+
     // Task S1.7: Wajibkan resolusi targetEvent; tolak query wildcard lintas event tanpa identifikasi
     if (!targetEvent) {
       return c.json({
