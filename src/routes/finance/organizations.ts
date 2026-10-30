@@ -440,6 +440,7 @@ finOrganizationsRouter.get("/users", requireFinRole(["org_admin", "approver"]), 
       email: finUsers.email,
       phone: finUsers.phone,
       status: finUsers.status,
+      isPlatformAdmin: finUsers.isPlatformAdmin,
       createdAt: finUsers.createdAt,
     })
     .from(finUsers)
@@ -544,12 +545,26 @@ finOrganizationsRouter.post("/users", requireFinRole(["org_admin"]), async (c) =
 // 7. POST /api/finance/organizations/users/:userId/reset-password
 finOrganizationsRouter.post("/users/:userId/reset-password", requireFinRole(["org_admin"]), async (c) => {
   const payload = c.get("finPayload") as FinTokenPayload;
+  const caller = c.get("finUser") as typeof finUsers.$inferSelect;
   const userId = c.req.param("userId");
   const body = await c.req.json().catch(() => ({}));
   const newPassword = body.newPassword;
 
   if (!newPassword || typeof newPassword !== "string" || newPassword.length < 6) {
     return c.json({ success: false, message: "Kata sandi baru minimal 6 karakter" }, 400);
+  }
+
+  const [targetUser] = await db.select().from(finUsers).where(eq(finUsers.id, userId)).limit(1);
+  if (!targetUser) {
+    return c.json({ success: false, message: "Pengguna tidak ditemukan" }, 404);
+  }
+
+  // HARD GUARD: Cegah reset password akun Platform Admin oleh selain Platform Admin
+  if (isUserPlatformAdmin(targetUser) && !isUserPlatformAdmin(caller)) {
+    return c.json({
+      success: false,
+      message: "Akses Ditolak: Admin Organisasi tidak memiliki wewenang untuk mereset kata sandi Admin Sangsakala Finansial."
+    }, 403);
   }
 
   const passwordHash = await bcrypt.hash(newPassword, 10);
@@ -573,6 +588,7 @@ finOrganizationsRouter.post("/users/:userId/reset-password", requireFinRole(["or
 // 8. POST /api/finance/organizations/users/:userId/status
 finOrganizationsRouter.post("/users/:userId/status", requireFinRole(["org_admin"]), async (c) => {
   const payload = c.get("finPayload") as FinTokenPayload;
+  const caller = c.get("finUser") as typeof finUsers.$inferSelect;
   const userId = c.req.param("userId");
   const body = await c.req.json().catch(() => ({}));
   const status = body.status === "inactive" ? "inactive" : "active";
@@ -580,6 +596,19 @@ finOrganizationsRouter.post("/users/:userId/status", requireFinRole(["org_admin"
   // Prevent self-deactivation
   if (userId === payload.userId && status === "inactive") {
     return c.json({ success: false, message: "Dilarang menonaktifkan akun sendiri" }, 400);
+  }
+
+  const [targetUser] = await db.select().from(finUsers).where(eq(finUsers.id, userId)).limit(1);
+  if (!targetUser) {
+    return c.json({ success: false, message: "Pengguna tidak ditemukan" }, 404);
+  }
+
+  // HARD GUARD: Cegah pembekuan / perubahan status akun Platform Admin oleh selain Platform Admin
+  if (isUserPlatformAdmin(targetUser) && !isUserPlatformAdmin(caller)) {
+    return c.json({
+      success: false,
+      message: "Akses Ditolak: Admin Organisasi tidak memiliki wewenang untuk membekukan akun Admin Sangsakala Finansial."
+    }, 403);
   }
 
   await db
@@ -602,12 +631,26 @@ finOrganizationsRouter.post("/users/:userId/status", requireFinRole(["org_admin"
 // 9. POST /api/finance/organizations/users/:userId/roles
 finOrganizationsRouter.post("/users/:userId/roles", requireFinRole(["org_admin"]), async (c) => {
   const payload = c.get("finPayload") as FinTokenPayload;
+  const caller = c.get("finUser") as typeof finUsers.$inferSelect;
   const userId = c.req.param("userId");
   const body = await c.req.json().catch(() => ({}));
   const { roles: reqRoles, eventId } = body;
 
   if (!Array.isArray(reqRoles) || reqRoles.length === 0) {
     return c.json({ success: false, message: "Wajib memilih minimal satu peran" }, 400);
+  }
+
+  const [targetUser] = await db.select().from(finUsers).where(eq(finUsers.id, userId)).limit(1);
+  if (!targetUser) {
+    return c.json({ success: false, message: "Pengguna tidak ditemukan" }, 404);
+  }
+
+  // HARD GUARD: Cegah pengubahan peran akun Platform Admin oleh selain Platform Admin
+  if (isUserPlatformAdmin(targetUser) && !isUserPlatformAdmin(caller)) {
+    return c.json({
+      success: false,
+      message: "Akses Ditolak: Admin Organisasi tidak memiliki wewenang untuk mengubah peran Admin Sangsakala Finansial."
+    }, 403);
   }
 
   // Hapus role lama pada organisasi ini
