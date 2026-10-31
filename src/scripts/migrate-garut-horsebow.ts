@@ -65,6 +65,145 @@ function generateUniqueId(usedSet: Set<string>): string {
   return code;
 }
 
+function extractAduanParticipant(
+  allRows: any[][],
+  nameRowIdx: number,
+  labelCol: number,
+  nameCol: number
+) {
+  const nameRow = allRows[nameRowIdx] || [];
+  const kontingenRow = allRows[nameRowIdx + 1] || [];
+  const rawLabel = String(nameRow[labelCol] || "").trim();
+  const rawName = String(nameRow[nameCol] || "").trim();
+  const kontingen = String(kontingenRow[nameCol] || "").trim();
+
+  let detailCol = nameCol + 1;
+  const r1Arrows: string[] = [];
+  const r2Arrows: string[] = [];
+  let r1Total = 0;
+  let r2Total = 0;
+  let soScore = "";
+  let totalScore = 0;
+
+  let currentR = 1;
+  while (detailCol < nameRow.length) {
+    const header = String(nameRow[detailCol] || "").trim().toUpperCase();
+    if (!header) break;
+    const val = String(kontingenRow[detailCol] || "").trim();
+
+    if (header.startsWith("A")) {
+      if (currentR === 1) r1Arrows.push(val);
+      else r2Arrows.push(val);
+    } else if (header === "R1") {
+      r1Total = parseInt(val, 10) || 0;
+      currentR = 2;
+    } else if (header === "R2") {
+      r2Total = parseInt(val, 10) || 0;
+    } else if (header === "SO") {
+      soScore = val;
+      const scoreRaw = String(nameRow[detailCol + 1] || "").trim();
+      const scoreFromNext = String(kontingenRow[detailCol + 1] || "").trim();
+      totalScore = parseInt(scoreRaw || scoreFromNext || "0", 10) || (r1Total + r2Total);
+      break;
+    }
+    detailCol++;
+  }
+
+  return {
+    rawLabel,
+    name: rawName,
+    kontingen,
+    r1Arrows,
+    r2Arrows,
+    r1Total,
+    r2Total,
+    soScore,
+    totalScore: totalScore || (r1Total + r2Total),
+  };
+}
+
+async function insertAduanScoreRecords(
+  eventId: string,
+  categoryId: string,
+  participantId: string,
+  tahapNames: string[],
+  pDetails: ReturnType<typeof extractAduanParticipant>
+) {
+  for (const tahap of tahapNames) {
+    if (pDetails.r1Arrows.length > 0) {
+      const calc1 = calculateRambahanScores(pDetails.r1Arrows, "RING_6", 6);
+      await db
+        .insert(scoreRecords)
+        .values({
+          eventId,
+          categoryId,
+          participantId,
+          tahap,
+          rambahanNumber: 1,
+          scores: pDetails.r1Arrows,
+          total: pDetails.r1Total || calc1.total,
+          jmlPlus: calc1.jmlPlus,
+          jml6: calc1.jml6,
+          jml5: calc1.jml5,
+          jml4: calc1.jml4,
+          jml3: calc1.jml3,
+          jml2: calc1.jml2,
+          jml1: calc1.jml1,
+        })
+        .onConflictDoUpdate({
+          target: [
+            scoreRecords.participantId,
+            scoreRecords.categoryId,
+            scoreRecords.tahap,
+            scoreRecords.rambahanNumber,
+          ],
+          set: {
+            scores: pDetails.r1Arrows,
+            total: pDetails.r1Total || calc1.total,
+            jmlPlus: calc1.jmlPlus,
+            jml6: calc1.jml6,
+          },
+        });
+    }
+
+    if (pDetails.r2Arrows.length > 0) {
+      const calc2 = calculateRambahanScores(pDetails.r2Arrows, "RING_6", 6);
+      await db
+        .insert(scoreRecords)
+        .values({
+          eventId,
+          categoryId,
+          participantId,
+          tahap,
+          rambahanNumber: 2,
+          scores: pDetails.r2Arrows,
+          total: pDetails.r2Total || calc2.total,
+          jmlPlus: calc2.jmlPlus,
+          jml6: calc2.jml6,
+          jml5: calc2.jml5,
+          jml4: calc2.jml4,
+          jml3: calc2.jml3,
+          jml2: calc2.jml2,
+          jml1: calc2.jml1,
+        })
+        .onConflictDoUpdate({
+          target: [
+            scoreRecords.participantId,
+            scoreRecords.categoryId,
+            scoreRecords.tahap,
+            scoreRecords.rambahanNumber,
+          ],
+          set: {
+            scores: pDetails.r2Arrows,
+            total: pDetails.r2Total || calc2.total,
+            jmlPlus: calc2.jmlPlus,
+            jml6: calc2.jml6,
+          },
+        });
+    }
+  }
+}
+
 export async function runMigration(dryRun = false) {
   console.log(`====================================================`);
   console.log(`🚀 MEMULAI MIGRASI: ${EVENT_NAME} (${EVENT_SLUG})`);
@@ -263,6 +402,12 @@ export async function runMigration(dryRun = false) {
     console.log(`   Aduan Bagan: ${showAduan ? `YA (Size: ${baganSize})` : "TIDAK"}`);
 
     let targetCategory: any = null;
+    const aduanConfigObj = {
+      r4: { isPublished: true, gelombang: 1, startBantalan: 1 },
+      final: { isPublished: true, gelombang: 1, startBantalan: 1 },
+      j3: { isPublished: true, gelombang: 1, startBantalan: 1 },
+    };
+
     if (!dryRun) {
       // Upsert Category
       const existingCats = await db
@@ -281,12 +426,19 @@ export async function runMigration(dryRun = false) {
             innerBullseyeVal: 6,
             scoreRangeMin: 1,
             scoreRangeMax: 6,
-            rambahanKualifikasi: rambahanCols.length || 6,
-            rambahanEliminasi: elimRambahanCols.length || 6,
+            rambahanKualifikasi: rambahanCols.length || 5,
+            rambahanEliminasi: elimRambahanCols.length || 2,
+            arrowKualifikasi: 6,
+            arrowEliminasi: 6,
+            arrowAduan: 6,
+            rambahanAduan: 2,
+            quotaAduan: baganSize || 4,
+            kuotaEliminasi: baganSize || 4,
             showKualifikasi: true,
             showEliminasi: showEliminasi,
             showAduan: showAduan,
-            kuotaEliminasi: baganSize || 16,
+            isAduanLocked: false,
+            aduanRoundsConfig: aduanConfigObj,
           })
           .where(eq(eventCategories.id, targetCategory.id));
       } else {
@@ -305,12 +457,19 @@ export async function runMigration(dryRun = false) {
             startBantalan: 1,
             maxBantalan: 30,
             targetPerBantalan: 3,
-            rambahanKualifikasi: rambahanCols.length || 6,
-            rambahanEliminasi: elimRambahanCols.length || 6,
+            rambahanKualifikasi: rambahanCols.length || 5,
+            rambahanEliminasi: elimRambahanCols.length || 2,
+            arrowKualifikasi: 6,
+            arrowEliminasi: 6,
+            arrowAduan: 6,
+            rambahanAduan: 2,
+            quotaAduan: baganSize || 4,
+            kuotaEliminasi: baganSize || 4,
             showKualifikasi: true,
             showEliminasi: showEliminasi,
             showAduan: showAduan,
-            kuotaEliminasi: baganSize || 16,
+            isAduanLocked: false,
+            aduanRoundsConfig: aduanConfigObj,
           })
           .returning();
         targetCategory = newCat;
@@ -569,87 +728,181 @@ export async function runMigration(dryRun = false) {
       }
     }
 
-    // --- 6. EKSTRAKSI BAGAN ADUAN (JIKA ADA) ---
+    // --- 6. EKSTRAKSI BAGAN ADUAN (BAGAN 4: SEMIFINAL, FINAL, JUARA 3) ---
     let matchCountCat = 0;
-    if (aduanStartIndex !== -1 && baganSize > 0) {
-      const roundNamesAll = [
-        "Babak 1/32",
-        "Babak 1/16",
-        "Babak 1/8",
-        "Quarter Final",
-        "Semi Final",
-        "Final",
-      ];
-      const roundCols: { title: string; labelCol: number; nameCol: number }[] = [];
-      for (let i = aduanStartIndex; i < row2.length; i++) {
-        const cell = row2[i] ? String(row2[i]).trim() : "";
-        if (roundNamesAll.includes(cell)) {
-          roundCols.push({ title: cell, labelCol: i, nameCol: i + 1 });
-        }
+    if (aduanStartIndex !== -1 && baganSize === 4) {
+      console.log(`   Memproses Bagan Aduan (Semifinal, Final, Perebutan Juara 3)...`);
+      if (!dryRun) {
+        await db
+          .delete(aduanMatches)
+          .where(
+            and(
+              eq(aduanMatches.eventId, targetEvent.id),
+              eq(aduanMatches.categoryId, targetCategory.id)
+            )
+          );
       }
 
-      if (roundCols.length > 0) {
-        console.log(`   Memproses Bagan Aduan (${roundCols.map((r) => r.title).join(", ")})...`);
-        if (!dryRun) {
-          // Bersihkan aduan matches lama kategori ini
-          await db
-            .delete(aduanMatches)
-            .where(
-              and(
-                eq(aduanMatches.eventId, targetEvent.id),
-                eq(aduanMatches.categoryId, targetCategory.id)
-              )
-            );
+      // 1. Semifinal Match 1 (Row 5 & 9)
+      const m1_pA = extractAduanParticipant(rawData, 4, aduanStartIndex, aduanStartIndex + 1);
+      const m1_pB = extractAduanParticipant(rawData, 8, aduanStartIndex, aduanStartIndex + 1);
+      const p1Obj = participantMap.get(m1_pA.name.toLowerCase().trim());
+      const p2Obj = participantMap.get(m1_pB.name.toLowerCase().trim());
+      let m1_winnerId: string | null = null;
+      if (p1Obj && p2Obj) {
+        m1_winnerId = m1_pA.totalScore > m1_pB.totalScore ? p1Obj.id : p2Obj.id;
+      }
+
+      if (!dryRun) {
+        await db.insert(aduanMatches).values({
+          eventId: targetEvent.id,
+          categoryId: targetCategory.id,
+          round: "Semifinal",
+          matchNumber: 1,
+          slotLabel: "1-1 (Target A vs B)",
+          gelombang: 1,
+          bantalan: 1,
+          targetFaceA: "A",
+          targetFaceB: "B",
+          participantAId: p1Obj?.id || null,
+          participantBId: p2Obj?.id || null,
+          scoreA: m1_pA.totalScore,
+          scoreB: m1_pB.totalScore,
+          shootoffScoreA: m1_pA.soScore || null,
+          shootoffScoreB: m1_pB.soScore || null,
+          winnerId: m1_winnerId,
+          status: m1_winnerId ? "DONE" : "PENDING",
+        });
+
+        if (p1Obj) await insertAduanScoreRecords(targetEvent.id, targetCategory.id, p1Obj.id, ["ADUAN - SEMIFINAL", "ADUAN - SEMIFINAL (4 BESAR)"], m1_pA);
+        if (p2Obj) await insertAduanScoreRecords(targetEvent.id, targetCategory.id, p2Obj.id, ["ADUAN - SEMIFINAL", "ADUAN - SEMIFINAL (4 BESAR)"], m1_pB);
+      }
+      matchCountCat++;
+
+      // 2. Semifinal Match 2 (Row 13 & 17)
+      const m2_pA = extractAduanParticipant(rawData, 12, aduanStartIndex, aduanStartIndex + 1);
+      const m2_pB = extractAduanParticipant(rawData, 16, aduanStartIndex, aduanStartIndex + 1);
+      const p3Obj = participantMap.get(m2_pA.name.toLowerCase().trim());
+      const p4Obj = participantMap.get(m2_pB.name.toLowerCase().trim());
+      let m2_winnerId: string | null = null;
+      if (p3Obj && p4Obj) {
+        m2_winnerId = m2_pA.totalScore > m2_pB.totalScore ? p3Obj.id : p4Obj.id;
+      }
+
+      if (!dryRun) {
+        await db.insert(aduanMatches).values({
+          eventId: targetEvent.id,
+          categoryId: targetCategory.id,
+          round: "Semifinal",
+          matchNumber: 2,
+          slotLabel: "1-2 (Target A vs B)",
+          gelombang: 1,
+          bantalan: 2,
+          targetFaceA: "A",
+          targetFaceB: "B",
+          participantAId: p3Obj?.id || null,
+          participantBId: p4Obj?.id || null,
+          scoreA: m2_pA.totalScore,
+          scoreB: m2_pB.totalScore,
+          shootoffScoreA: m2_pA.soScore || null,
+          shootoffScoreB: m2_pB.soScore || null,
+          winnerId: m2_winnerId,
+          status: m2_winnerId ? "DONE" : "PENDING",
+        });
+
+        if (p3Obj) await insertAduanScoreRecords(targetEvent.id, targetCategory.id, p3Obj.id, ["ADUAN - SEMIFINAL", "ADUAN - SEMIFINAL (4 BESAR)"], m2_pA);
+        if (p4Obj) await insertAduanScoreRecords(targetEvent.id, targetCategory.id, p4Obj.id, ["ADUAN - SEMIFINAL", "ADUAN - SEMIFINAL (4 BESAR)"], m2_pB);
+      }
+      matchCountCat++;
+
+      // 3. Perebutan Juara 3 (Row 25 & 29 di kolom final)
+      const finalColIdx = aduanStartIndex + 20;
+      const j3_pA = extractAduanParticipant(rawData, 24, finalColIdx, finalColIdx + 1);
+      const j3_pB = extractAduanParticipant(rawData, 28, finalColIdx, finalColIdx + 1);
+      const pJ3A = participantMap.get(j3_pA.name.toLowerCase().trim());
+      const pJ3B = participantMap.get(j3_pB.name.toLowerCase().trim());
+      let j3_winnerId: string | null = null;
+      if (pJ3A && pJ3B) {
+        j3_winnerId = j3_pA.totalScore > j3_pB.totalScore ? pJ3A.id : pJ3B.id;
+      }
+
+      if (!dryRun) {
+        await db.insert(aduanMatches).values({
+          eventId: targetEvent.id,
+          categoryId: targetCategory.id,
+          round: "Perebutan Juara 3",
+          matchNumber: 3,
+          slotLabel: "1-1 (Target A vs B)",
+          gelombang: 1,
+          bantalan: 1,
+          targetFaceA: "A",
+          targetFaceB: "B",
+          participantAId: pJ3A?.id || null,
+          participantBId: pJ3B?.id || null,
+          scoreA: j3_pA.totalScore,
+          scoreB: j3_pB.totalScore,
+          shootoffScoreA: j3_pA.soScore || null,
+          shootoffScoreB: j3_pB.soScore || null,
+          winnerId: j3_winnerId,
+          status: j3_winnerId ? "DONE" : "PENDING",
+        });
+
+        if (pJ3A) {
+          await insertAduanScoreRecords(targetEvent.id, targetCategory.id, pJ3A.id, ["ADUAN - PEREBUTAN JUARA 3", "ADUAN - JUARA 3"], j3_pA);
+          const isWinJ3 = j3_winnerId === pJ3A.id;
+          await db.update(participantCategories).set({ isPassAduan: true, juaraLabel: isWinJ3 ? "Juara 3" : "Peringkat 4" }).where(and(eq(participantCategories.participantId, pJ3A.id), eq(participantCategories.categoryId, targetCategory.id)));
         }
-
-        let globalMatchNum = 1;
-        for (let rIdx = 0; rIdx < roundCols.length; rIdx++) {
-          const rCol = roundCols[rIdx];
-          const roundNum = rIdx;
-          const matchCount = baganSize / Math.pow(2, roundNum + 1);
-          const stepR = Math.pow(2, roundNum) * 4;
-          const startR = 5 + Math.pow(2, roundNum) * 2 - 2;
-
-          for (let m = 0; m < matchCount; m++) {
-            const p1RowIdx = startR + m * 2 * stepR - 1;
-            const p2RowIdx = p1RowIdx + stepR;
-
-            const name1 = rawData[p1RowIdx]?.[rCol.nameCol] ? String(rawData[p1RowIdx][rCol.nameCol]).trim() : "";
-            const name2 = rawData[p2RowIdx]?.[rCol.nameCol] ? String(rawData[p2RowIdx][rCol.nameCol]).trim() : "";
-
-            const score1 = parseInt(String(rawData[p1RowIdx]?.[rCol.nameCol + 2] || "0"), 10) || 0;
-            const score2 = parseInt(String(rawData[p2RowIdx]?.[rCol.nameCol + 2] || "0"), 10) || 0;
-
-            const p1Obj = participantMap.get(name1.toLowerCase());
-            const p2Obj = participantMap.get(name2.toLowerCase());
-
-            let winnerId: string | null = null;
-            if (p1Obj && p2Obj) {
-              if (score1 > score2) winnerId = p1Obj.id;
-              else if (score2 > score1) winnerId = p2Obj.id;
-            }
-
-            if (!dryRun) {
-              await db.insert(aduanMatches).values({
-                eventId: targetEvent.id,
-                categoryId: targetCategory.id,
-                round: rCol.title,
-                matchNumber: globalMatchNum++,
-                slotLabel: `Match ${m + 1}`,
-                participantAId: p1Obj?.id || null,
-                participantBId: p2Obj?.id || null,
-                scoreA: score1,
-                scoreB: score2,
-                winnerId,
-                status: winnerId ? "DONE" : "PENDING",
-              });
-            } else {
-              globalMatchNum++;
-            }
-            matchCountCat++;
-          }
+        if (pJ3B) {
+          await insertAduanScoreRecords(targetEvent.id, targetCategory.id, pJ3B.id, ["ADUAN - PEREBUTAN JUARA 3", "ADUAN - JUARA 3"], j3_pB);
+          const isWinJ3 = j3_winnerId === pJ3B.id;
+          await db.update(participantCategories).set({ isPassAduan: true, juaraLabel: isWinJ3 ? "Juara 3" : "Peringkat 4" }).where(and(eq(participantCategories.participantId, pJ3B.id), eq(participantCategories.categoryId, targetCategory.id)));
         }
       }
+      matchCountCat++;
+
+      // 4. Final Emas (Row 7 & 15 di kolom final)
+      const fin_pA = extractAduanParticipant(rawData, 6, finalColIdx, finalColIdx + 1);
+      const fin_pB = extractAduanParticipant(rawData, 14, finalColIdx, finalColIdx + 1);
+      const pFinA = participantMap.get(fin_pA.name.toLowerCase().trim());
+      const pFinB = participantMap.get(fin_pB.name.toLowerCase().trim());
+      let fin_winnerId: string | null = null;
+      if (pFinA && pFinB) {
+        fin_winnerId = fin_pA.totalScore > fin_pB.totalScore ? pFinA.id : pFinB.id;
+      }
+
+      if (!dryRun) {
+        await db.insert(aduanMatches).values({
+          eventId: targetEvent.id,
+          categoryId: targetCategory.id,
+          round: "Final Emas (Juara 1 & 2)",
+          matchNumber: 4,
+          slotLabel: "1-2 (Target A vs B)",
+          gelombang: 1,
+          bantalan: 2,
+          targetFaceA: "A",
+          targetFaceB: "B",
+          participantAId: pFinA?.id || null,
+          participantBId: pFinB?.id || null,
+          scoreA: fin_pA.totalScore,
+          scoreB: fin_pB.totalScore,
+          shootoffScoreA: fin_pA.soScore || null,
+          shootoffScoreB: fin_pB.soScore || null,
+          winnerId: fin_winnerId,
+          status: fin_winnerId ? "DONE" : "PENDING",
+        });
+
+        if (pFinA) {
+          await insertAduanScoreRecords(targetEvent.id, targetCategory.id, pFinA.id, ["ADUAN - FINAL EMAS (JUARA 1 & 2)", "ADUAN - FINAL"], fin_pA);
+          const isChamp = fin_winnerId === pFinA.id;
+          await db.update(participantCategories).set({ isPassAduan: true, juaraLabel: isChamp ? "Juara 1" : "Juara 2" }).where(and(eq(participantCategories.participantId, pFinA.id), eq(participantCategories.categoryId, targetCategory.id)));
+        }
+        if (pFinB) {
+          await insertAduanScoreRecords(targetEvent.id, targetCategory.id, pFinB.id, ["ADUAN - FINAL EMAS (JUARA 1 & 2)", "ADUAN - FINAL"], fin_pB);
+          const isChamp = fin_winnerId === pFinB.id;
+          await db.update(participantCategories).set({ isPassAduan: true, juaraLabel: isChamp ? "Juara 1" : "Juara 2" }).where(and(eq(participantCategories.participantId, pFinB.id), eq(participantCategories.categoryId, targetCategory.id)));
+        }
+      }
+      matchCountCat++;
     }
 
     console.log(`   Peserta tercatat: ${pesertaCount}`);
