@@ -378,70 +378,6 @@ settingsRouter.post("/settings/reset-aduan", async (c) => {
 // ==========================================
 // 8. KONFIGURASI E-SERTIFIKAT & PENANDATANGAN RESMI
 // ==========================================
-const defaultSelekcabCert = {
-  eventCode: "SDSG",
-  period: "X-2026",
-  bgCert: "",
-  qrLogoUrl: "/logo-fespati-garut.png",
-  eventTitle: "SCORING DAY & SELEKCAB FESPATI GARUT 2026",
-  eventDate: "17 Oktober 2026",
-  eventLocation: "Lapangan Panahan Fespati Garut SOR Raa Adiwijaya, Kabupaten Garut",
-  eventDateLocation: "yang diselenggarakan pada tanggal 17 Oktober 2026 di Lapangan Panahan Fespati Garut SOR Raa Adiwijaya, Kabupaten Garut",
-  signerPelaksana: {
-    name: "",
-    title: "Ketua Pelaksana",
-    event: "Scoring Day & SELEKCAB FESPATI Garut 2026",
-    date: "17 Oktober 2026",
-    logoUrl: "/logo-fespati-garut.png",
-  },
-  signerPengcab: {
-    name: "ALIF FIRMANSYAH",
-    title: "Ketua Pengcab FESPATI Garut",
-    event: "Pengurus Cabang FESPATI Kabupaten Garut",
-    date: "17 Oktober 2026",
-    logoUrl: "/logo-fespati-garut.png",
-  },
-  signerJuri: {
-    name: "",
-    title: "Komite Wasit / Juri Pertandingan",
-    event: "Bidang Perwasitan & Penjurian Selekcab Garut 2026",
-    date: "17 Oktober 2026",
-    logoUrl: "/logo-fespati-garut.png",
-  },
-};
-
-const defaultIhcCert = {
-  eventCode: "IHC",
-  period: "IX-2026",
-  bgCert: "/bg-sertifikat-ihc-01.png",
-  qrLogoUrl: "/logo-ihc.png",
-  eventTitle: "INDONESIA HORSEBOW COMPETITION 2026",
-  eventDate: "19 September 2026",
-  eventLocation: "Stadion Sepakbola Jayaraga, Kabupaten Garut",
-  eventDateLocation: "yang diselenggarakan pada tanggal 19 September 2026 di Stadion Sepakbola Jayaraga, Kabupaten Garut",
-  signerPelaksana: {
-    name: "LIA NURLAELA",
-    title: "Ketua Pelaksana",
-    event: "Indonesia Horsebow Competition 2026",
-    date: "19 September 2026",
-    logoUrl: "/logo-ihc.png",
-  },
-  signerPengcab: {
-    name: "ALIF FIRMANSYAH",
-    title: "Ketua Pengcab FESPATI Garut",
-    event: "Pengurus Cabang FESPATI Kabupaten Garut",
-    date: "19 September 2026",
-    logoUrl: "/logo-fespati-garut.png",
-  },
-  signerJuri: {
-    name: "NASIR ANAS",
-    title: "Steering Commeette / Komite Wasit Pertandingan",
-    event: "Bidang Perwasitan & Penjurian IHC 2026",
-    date: "19 September 2026",
-    logoUrl: "/logo-ihc.png",
-  },
-};
-
 // GET /admin/certificate-config - Ambil konfigurasi sertifikat event
 settingsRouter.get("/certificate-config", async (c) => {
   try {
@@ -455,9 +391,37 @@ settingsRouter.get("/certificate-config", async (c) => {
       return c.json({ success: false, message: "Event tidak ditemukan" }, 404);
     }
 
-    const isSelekcab =
-      event.slug.includes("selekcab") || event.slug.includes("scoring-day");
-    const baseDefault = isSelekcab ? defaultSelekcabCert : defaultIhcCert;
+    const baseDefault = {
+      eventCode: "",
+      period: "",
+      bgCert: "",
+      qrLogoUrl: "/logo-fespati-garut.png",
+      eventTitle: event.name || "",
+      eventDate: "",
+      eventLocation: event.venue || "",
+      eventDateLocation: "",
+      signerPelaksana: {
+        name: "",
+        title: "Ketua Pelaksana",
+        event: event.name || "",
+        date: "",
+        logoUrl: "/logo-fespati-garut.png",
+      },
+      signerPengcab: {
+        name: "ALIF FIRMANSYAH",
+        title: "Ketua Pengcab FESPATI Garut",
+        event: "Pengurus Cabang FESPATI Kabupaten Garut",
+        date: "",
+        logoUrl: "/logo-fespati-garut.png",
+      },
+      signerJuri: {
+        name: "",
+        title: "Komite Wasit / Juri Pertandingan",
+        event: "Bidang Perwasitan & Penjurian",
+        date: "",
+        logoUrl: "/logo-fespati-garut.png",
+      },
+    };
 
     const currentConfig = (event.config as any) || {};
     const certConfig = {
