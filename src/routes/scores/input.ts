@@ -817,7 +817,7 @@ inputRouter.post("/input", async (c) => {
 });
 
 // Helper Fungsi Kalkulasi Ulang Klasemen (Mendukung Seluruh Target Face FESPATI & Tradisional)
-async function updateCategoryRankings(
+export async function updateCategoryRankings(
   eventId: string,
   categoryId: string,
   tahap: string,
