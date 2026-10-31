@@ -55,6 +55,16 @@ function parseTargetLetter(bantalanStr: string): { bantalanNum: number; targetLe
   };
 }
 
+function generateUniqueId(usedSet: Set<string>): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  do {
+    code = "P-" + Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+  } while (usedSet.has(code));
+  usedSet.add(code);
+  return code;
+}
+
 export async function runMigration(dryRun = false) {
   console.log(`====================================================`);
   console.log(`🚀 MEMULAI MIGRASI: ${EVENT_NAME} (${EVENT_SLUG})`);
@@ -62,8 +72,13 @@ export async function runMigration(dryRun = false) {
   console.log(`====================================================\n`);
 
   let targetEvent: any = null;
+  const existingUniqueIdsSet = new Set<string>();
 
   if (!dryRun) {
+    const allExisting = await db.select({ uniqueId: participants.uniqueId }).from(participants);
+    for (const p of allExisting) {
+      if (p.uniqueId) existingUniqueIdsSet.add(p.uniqueId);
+    }
     // 1. Upsert Event
     const existingEvents = await db.select().from(events).where(eq(events.slug, EVENT_SLUG));
     if (existingEvents.length > 0) {
@@ -328,7 +343,7 @@ export async function runMigration(dryRun = false) {
       if (!dryRun) {
         // Cek apakah peserta sudah ada di event ini
         const cleanSlug = catConfig.slug.replace(/[^a-z0-9]/g, "");
-        const uniqueId = `GHS-${cleanSlug.toUpperCase()}-${String(rowIdx + 1).padStart(3, "0")}`;
+        const uniqueId = generateUniqueId(existingUniqueIdsSet);
         const orderId = `ORD-GHS-${cleanSlug.toUpperCase()}-${String(rowIdx + 1).padStart(3, "0")}`;
 
         const existingP = await db
@@ -338,6 +353,11 @@ export async function runMigration(dryRun = false) {
 
         if (existingP.length > 0) {
           pId = existingP[0].id;
+          if (existingP[0].uniqueId && !existingP[0].uniqueId.startsWith("P-")) {
+            const newUid = generateUniqueId(existingUniqueIdsSet);
+            await db.update(participants).set({ uniqueId: newUid }).where(eq(participants.id, pId));
+            console.log(`   [ID-UPDATE] Mengubah ID peserta ${rawNama}: ${existingP[0].uniqueId} -> ${newUid}`);
+          }
           participantMap.set(normKey, { id: pId, name: rawNama });
         } else {
           const [insertedP] = await db
