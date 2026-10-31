@@ -532,4 +532,100 @@ settingsRouter.post("/certificate-upload", async (c) => {
   }
 });
 
+// ==========================================
+// 9. KONFIGURASI HEADER & SPONSOR SCORE VIEWER
+// ==========================================
+settingsRouter.get("/viewer-config", async (c) => {
+  try {
+    const event = await getActiveEvent();
+    if (!event) {
+      return c.json({ success: false, message: "Event tidak ditemukan" }, 404);
+    }
+    const currentConfig = (event.config as any) || {};
+    return c.json({
+      success: true,
+      event: {
+        id: event.id,
+        name: event.name,
+        slug: event.slug,
+      },
+      viewerHeader: currentConfig.viewerHeader || {
+        showFespatiBadge: true,
+        customBadgeText: "STANDAR RESMI FESPATI",
+        logos: [],
+      },
+      sponsors: currentConfig.sponsors || [],
+      defaultCategory: currentConfig.defaultCategory || "",
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+settingsRouter.patch("/viewer-config", async (c) => {
+  try {
+    const event = await getActiveEvent();
+    if (!event) {
+      return c.json({ success: false, message: "Event tidak ditemukan" }, 404);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const { viewerHeader, sponsors, defaultCategory } = body;
+
+    const currentConfig = (event.config as any) || {};
+    const newConfig = {
+      ...currentConfig,
+      ...(viewerHeader !== undefined ? { viewerHeader } : {}),
+      ...(sponsors !== undefined ? { sponsors } : {}),
+      ...(defaultCategory !== undefined ? { defaultCategory } : {}),
+    };
+
+    await db
+      .update(events)
+      .set({ config: newConfig })
+      .where(eq(events.id, event.id));
+
+    invalidateViewerCache();
+    notifyViewerRealtime();
+
+    await db.insert(activityLogs).values({
+      action: "update_viewer_config",
+      userName: "Admin",
+      detail: {
+        eventId: event.id,
+        eventName: event.name,
+        eventSlug: event.slug,
+        viewerHeader,
+        sponsorsCount: Array.isArray(sponsors) ? sponsors.length : 0,
+      },
+    }).catch(() => {});
+
+    return c.json({
+      success: true,
+      message: "Konfigurasi Header dan Sponsor Score Viewer berhasil disimpan!",
+      config: newConfig,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+settingsRouter.post("/viewer-upload", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { fileBase64, fileName = "asset.png", mimeType = "image/png", folder = "logos" } = body;
+    if (!fileBase64) {
+      return c.json({ success: false, message: "File gambar base64 harus disertakan" }, 400);
+    }
+    const targetFolder = folder === "sponsors" ? "sponsors" : "logos";
+    const saved = await saveBase64File(targetFolder, fileName, fileBase64, mimeType);
+    return c.json({
+      success: true,
+      message: "File berhasil diunggah",
+      url: saved.relativeUrl,
+      size: saved.size,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
 

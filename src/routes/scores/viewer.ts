@@ -809,6 +809,7 @@ viewerRouter.get("/viewer/:categorySlug", async (c) => {
             venue: targetEvent.venue,
             dateStart: targetEvent.dateStart,
             dateEnd: targetEvent.dateEnd,
+            config: targetEvent.config || {},
           }
         : null,
       category: {
