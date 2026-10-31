@@ -7,7 +7,7 @@ import {
   activityLogs,
   aduanMatches,
 } from "../db/schema";
-import { eq, and, inArray } from "drizzle-orm";
+import { eq, and, inArray, sql, not } from "drizzle-orm";
 import { isUUID, getActiveEvent } from "../routes/admin/_helpers";
 
 export async function updateJuaraLabel(pCatId: string, juaraLabel: string | null) {
@@ -45,16 +45,12 @@ export async function syncAduanCertificates(targetEventId?: string, targetCatego
     throw new Error("Event aktif tidak ditemukan");
   }
 
-  // Ambil kategori hanya untuk event ini saja (mencegah overwrite nomor sertifikat event lain seperti IHC)
-  let categoriesRaw = await db.query.eventCategories.findMany({
+  // Ambil SELURUH kategori untuk event ini (diurutkan secara kanonikal)
+  const allCategoriesRaw = await db.query.eventCategories.findMany({
     where: eq(eventCategories.eventId, activeEv.id),
   });
 
-  if (targetCategoryId) {
-    categoriesRaw = categoriesRaw.filter((c) => c.id === targetCategoryId);
-  }
-
-  const categories = categoriesRaw.sort((a, b) => {
+  const allCategories = allCategoriesRaw.sort((a, b) => {
     const getAgeVal = (n: string) => {
       const s = n.toLowerCase();
       if (s.includes("u9")) return 1;
@@ -77,19 +73,54 @@ export async function syncAduanCertificates(targetEventId?: string, targetCatego
     return a.name.localeCompare(b.name);
   });
 
-  // Offset per event code (SDSG vs IHC)
-  const eventOffsetMap = new Map<string, number>();
+  // Tentukan kategori mana yang akan diproses pada eksekusi kali ini
+  const categoriesToProcess = targetCategoryId
+    ? allCategories.filter((c) => c.id === targetCategoryId)
+    : allCategories;
+
   let totalSyncedCount = 0;
 
   const isSelekcab =
     activeEv?.slug?.includes("selekcab") ||
     activeEv?.slug?.includes("scoring-day");
+  const isGhs =
+    activeEv?.slug?.includes("garut-horsebow-scoring") ||
+    activeEv?.slug?.includes("ghs");
+
   const certConfig = (activeEv?.config as any)?.certificate;
-  const eventCode = certConfig?.eventCode || (isSelekcab ? "SDSG" : "IHC");
-  const period = certConfig?.period || (isSelekcab ? "X-2026" : "IX-2026");
+  const eventCode = certConfig?.eventCode || (isGhs ? "GHSD" : isSelekcab ? "SDSG" : "IHC");
+  const period = certConfig?.period || (isGhs ? "VIII-2026" : isSelekcab ? "X-2026" : "IX-2026");
+
+  // Hitung starting offset:
+  // Jika targetCategoryId ditentukan, cari nomor urut tertinggi dari kategori LAIN di event yang sama
+  // agar nomor kategori ini otomatis melanjutkan (continuous numbering) dan tidak ada nomor ganda dalam satu event!
+  let currentOffset = 0;
+  if (targetCategoryId) {
+    const existingOtherCerts = await db
+      .select({ certNum: participantCategories.certificateNumber })
+      .from(participantCategories)
+      .innerJoin(eventCategories, eq(participantCategories.categoryId, eventCategories.id))
+      .where(
+        and(
+          eq(eventCategories.eventId, activeEv.id),
+          not(eq(eventCategories.id, targetCategoryId)),
+          sql`${participantCategories.certificateNumber} IS NOT NULL`
+        )
+      );
+
+    for (const row of existingOtherCerts) {
+      if (!row.certNum) continue;
+      const parts = (row.certNum as string).split("/");
+      const firstPart = parts[0] || "";
+      const seq = parseInt(firstPart, 10);
+      if (!isNaN(seq) && seq > currentOffset) {
+        currentOffset = seq;
+      }
+    }
+  }
 
   // Process each category inside this isolated event
-  for (const cat of categories) {
+  for (const cat of categoriesToProcess) {
     const pCats = await db.query.participantCategories.findMany({
       where: eq(participantCategories.categoryId, cat.id),
     });
@@ -110,8 +141,6 @@ export async function syncAduanCertificates(targetEventId?: string, targetCatego
       return idA.localeCompare(idB);
     });
 
-    let currentOffset = eventOffsetMap.get(eventCode) || 0;
-
     // Assign certificate numbers sequentially
     for (const pCat of pCats) {
       const p = partMap.get(pCat.participantId);
@@ -128,8 +157,6 @@ export async function syncAduanCertificates(targetEventId?: string, targetCatego
         .set({ certificateNumber: certNum })
         .where(eq(participantCategories.id, pCat.id));
     }
-
-    eventOffsetMap.set(eventCode, currentOffset);
   }
 
   return {
