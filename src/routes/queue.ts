@@ -11,6 +11,7 @@ import {
 } from "../db/schema";
 import { saveBase64File, saveBinaryFile } from "../lib/storage";
 import { verifyAccessToken } from "../lib/jwt";
+import { verifyPanitiaAccess } from "../lib/auth-helper";
 import bcrypt from "bcryptjs";
 import { eq, and, desc, asc } from "drizzle-orm";
 import { getActiveEvent, getActiveEventSlug, isUUID } from "./admin/_helpers";
@@ -36,50 +37,17 @@ const uploadSchema = z.object({
   fileName: z.string().default("scorecard.jpg"),
 });
 
-// Helper Verifikasi Akses Runner (Bisa via Bearer JWT atau via PIN langsung)
+// Helper Verifikasi Akses Runner (Menggunakan compound caching & IP rate limiting via verifyPanitiaAccess)
 async function verifyRunnerAccess(c: any, pin?: string): Promise<{ authorized: boolean; runnerName: string; isRunnerAdmin: boolean }> {
-  // 1. Cek Bearer Token
-  const authHeader = c.req.header("Authorization");
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    const token = authHeader.substring(7);
-    const user = verifyAccessToken(token);
-    if (user && (user.role === "runner" || user.role === "master" || user.role === "admin" || user.role === "runner_admin")) {
-      const isRunnerAdmin = user.role === "runner_admin" || user.role === "admin" || user.role === "master";
-      return { authorized: true, runnerName: user.name, isRunnerAdmin };
-    }
-  }
-
-  // 2. Cek PIN
-  if (!pin) return { authorized: false, runnerName: "", isRunnerAdmin: false };
-
-  const MASTER_PIN = process.env.MASTER_PIN || "082026";
-  if (pin === MASTER_PIN) {
-    return { authorized: true, runnerName: "Runner Admin (Koreksi)", isRunnerAdmin: true };
-  }
-  if (pin === process.env.PIN_RUNNER) {
-    return { authorized: true, runnerName: "Petugas Runner", isRunnerAdmin: false };
-  }
-
-  // Cari di database panitia
-  const panitiaList = await db.query.panitiaUsers.findMany({
-    where: and(eq(panitiaUsers.status, "active")),
-  });
-
-  // Prioritaskan role runner khusus terlebih dahulu
-  const sortedPanitia = [...panitiaList].sort((a, b) => {
-    if (a.role === "runner" && b.role !== "runner") return -1;
-    if (a.role !== "runner" && b.role === "runner") return 1;
-    return 0;
-  });
-
-  for (const p of sortedPanitia) {
-    if (p.role === "runner" || p.role === "runner_admin" || p.role === "master" || p.role === "admin") {
-      const isMatch = await bcrypt.compare(pin, p.pinHash);
-      if (isMatch) {
-        const isRunnerAdmin = p.role === "runner_admin" || p.role === "admin" || p.role === "master";
-        return { authorized: true, runnerName: p.name, isRunnerAdmin };
-      }
-    }
+  // 1. Cek via verifyPanitiaAccess (meliputi Bearer JWT, PIN master/runner, compound caching, dan IP rate limit)
+  const auth = await verifyPanitiaAccess(c, "runner", pin);
+  if (auth.authorized) {
+    const isRunnerAdmin = auth.role === "runner_admin" || auth.role === "admin" || auth.role === "master";
+    return {
+      authorized: true,
+      runnerName: auth.userName || (isRunnerAdmin ? "Runner Admin (Koreksi)" : "Petugas Runner"),
+      isRunnerAdmin,
+    };
   }
 
   return { authorized: false, runnerName: "", isRunnerAdmin: false };

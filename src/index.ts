@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import path from "path";
 import { db, queryClient } from "./db";
 import { events } from "./db/schema";
 import { eq } from "drizzle-orm";
@@ -321,10 +322,18 @@ app.use(
   })
 );
 
-// Serve File Statis Foto Scorecards & Bukti (High Performance via Bun.file)
+// Serve File Statis Foto Scorecards & Bukti (High Performance via Bun.file dengan Proteksi Path Traversal)
 app.get("/uploads/*", async (c) => {
-  const filePath = c.req.path.replace(/^\//, "");
-  const file = Bun.file(filePath);
+  const relativePath = c.req.path.replace(/^\/uploads\/?/, "");
+  const baseUploadDir = path.resolve(process.cwd(), "uploads");
+  const targetPath = path.resolve(baseUploadDir, relativePath);
+
+  // Task S1.11: Boundary Guard - Cegah path traversal escape dari uploads/
+  if (!targetPath.startsWith(baseUploadDir)) {
+    return c.json({ success: false, message: "Akses ditolak" }, 403);
+  }
+
+  const file = Bun.file(targetPath);
   const exists = await file.exists();
   if (!exists) {
     return c.json({ success: false, message: "File tidak ditemukan" }, 404);

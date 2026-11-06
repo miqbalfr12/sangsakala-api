@@ -451,83 +451,92 @@ finExpensesRouter.post("/:id/pay", requireFinRole(["treasurer", "org_admin"]), a
     );
   }
 
-  // 2. Ambil Rekening Sumber Dana & Validasi Saldo
-  const [sourceAccount] = await db
-    .select()
-    .from(finAccounts)
-    .where(and(eq(finAccounts.id, accountId), eq(finAccounts.organizationId, payload.organizationId)))
-    .limit(1);
+  // 2. Transaksi Atomik dengan Pessimistic Row Lock: Validasi Saldo, Potong Saldo, Posting Jurnal
+  let sourceAccountSnapshot: any;
+  try {
+    await db.transaction(async (tx) => {
+      // 🔒 Task S1.8: Row-Level Lock pada rekening sumber untuk mencegah double-spending race condition
+      const [sourceAccount] = await tx
+        .select()
+        .from(finAccounts)
+        .where(and(eq(finAccounts.id, accountId), eq(finAccounts.organizationId, payload.organizationId)))
+        .for("update")
+        .limit(1);
 
-  if (!sourceAccount) {
-    return c.json({ success: false, message: "Rekening sumber pembayaran tidak valid" }, 404);
-  }
+      if (!sourceAccount) {
+        throw new Error("ERR_ACCOUNT_NOT_FOUND: Rekening sumber pembayaran tidak valid");
+      }
 
-  const currentBalance = parseFloat(sourceAccount.currentBalance);
-  if (currentBalance < paidAmount) {
-    return c.json(
-      {
-        success: false,
-        message: `Saldo rekening '${sourceAccount.bankName} - ${sourceAccount.accountNumber}' tidak mencukupi (Saldo: Rp ${currentBalance.toLocaleString()})`,
-      },
-      400
-    );
-  }
+      sourceAccountSnapshot = sourceAccount;
+      const currentBalance = parseFloat(sourceAccount.currentBalance);
+      if (currentBalance < paidAmount) {
+        throw new Error(
+          `ERR_INSUFFICIENT_BALANCE: Saldo rekening '${sourceAccount.bankName} - ${sourceAccount.accountNumber}' tidak mencukupi (Saldo: Rp ${currentBalance.toLocaleString()})`
+        );
+      }
 
-  const journalNumber = await generateJournalNumber(sourceAccount.bankName.substring(0, 3) || "FIN");
+      const journalNumber = await generateJournalNumber(sourceAccount.bankName.substring(0, 3) || "FIN");
 
-  // 3. Transaksi Atomik: Potong Saldo, Update Budget, Posting Jurnal, Selesaikan Status
-  await db.transaction(async (tx) => {
-    // A. Update Transaksi
-    await tx
-      .update(finTransactions)
-      .set({
-        status: "POSTED",
-        accountId: sourceAccount.id,
-        amount: paidAmount.toString(),
-        paymentReference,
-        proofFileUrl,
-        paidById: payload.userId,
-        notes: notes || txRecord.notes,
-      })
-      .where(eq(finTransactions.id, txId));
-
-    await tx
-      .update(finExpenseRequests)
-      .set({ receiptFileUrl: proofFileUrl })
-      .where(eq(finExpenseRequests.transactionId, txId));
-
-    // B. Kurangi Saldo Rekening Bank/Kas
-    await tx
-      .update(finAccounts)
-      .set({
-        currentBalance: sql`${finAccounts.currentBalance} - ${paidAmount}`,
-      })
-      .where(eq(finAccounts.id, sourceAccount.id));
-
-    // C. Pindahkan Budget dari Committed ke Actual
-    if (txRecord.budgetId) {
+      // A. Update Transaksi
       await tx
-        .update(finBudgets)
+        .update(finTransactions)
         .set({
-          committedAmount: sql`GREATEST(0, ${finBudgets.committedAmount} - ${approvedMax})`,
-          actualPaidAmount: sql`${finBudgets.actualPaidAmount} + ${paidAmount}`,
+          status: "POSTED",
+          accountId: sourceAccount.id,
+          amount: paidAmount.toString(),
+          paymentReference,
+          proofFileUrl,
+          paidById: payload.userId,
+          notes: notes || txRecord.notes,
         })
-        .where(eq(finBudgets.id, txRecord.budgetId));
-    }
+        .where(eq(finTransactions.id, txId));
 
-    // D. Buat Jurnal Akuntansi Double-Entry Otomatis
-    await tx.insert(finJournals).values({
-      organizationId: payload.organizationId,
-      eventId: txRecord.eventId,
-      journalNumber,
-      transactionId: txRecord.id,
-      journalDate: new Date(),
-      accountDebit: "Beban Operasional / Pengadaan",
-      accountCredit: `${sourceAccount.bankName} - ${sourceAccount.accountNumber}`,
-      amount: paidAmount.toString(),
-      description: `Pengeluaran [${txRecord.transactionNumber}] - ${txRecord.notes || expDetail.vendorName}`,
+      await tx
+        .update(finExpenseRequests)
+        .set({ receiptFileUrl: proofFileUrl })
+        .where(eq(finExpenseRequests.transactionId, txId));
+
+      // B. Kurangi Saldo Rekening Bank/Kas
+      await tx
+        .update(finAccounts)
+        .set({
+          currentBalance: sql`${finAccounts.currentBalance} - ${paidAmount}`,
+        })
+        .where(eq(finAccounts.id, sourceAccount.id));
+
+      // C. Pindahkan Budget dari Committed ke Actual
+      if (txRecord.budgetId) {
+        await tx
+          .update(finBudgets)
+          .set({
+            committedAmount: sql`GREATEST(0, ${finBudgets.committedAmount} - ${approvedMax})`,
+            actualPaidAmount: sql`${finBudgets.actualPaidAmount} + ${paidAmount}`,
+          })
+          .where(eq(finBudgets.id, txRecord.budgetId));
+      }
+
+      // D. Buat Jurnal Akuntansi Double-Entry Otomatis
+      await tx.insert(finJournals).values({
+        organizationId: payload.organizationId,
+        eventId: txRecord.eventId,
+        journalNumber,
+        transactionId: txRecord.id,
+        journalDate: new Date(),
+        accountDebit: "Beban Operasional / Pengadaan",
+        accountCredit: `${sourceAccount.bankName} - ${sourceAccount.accountNumber}`,
+        amount: paidAmount.toString(),
+        description: `Pengeluaran [${txRecord.transactionNumber}] - ${txRecord.notes || expDetail.vendorName}`,
+      });
     });
-  });
+  } catch (err: any) {
+    if (err?.message?.startsWith("ERR_ACCOUNT_NOT_FOUND")) {
+      return c.json({ success: false, message: err.message.replace("ERR_ACCOUNT_NOT_FOUND: ", "") }, 404);
+    }
+    if (err?.message?.startsWith("ERR_INSUFFICIENT_BALANCE")) {
+      return c.json({ success: false, message: err.message.replace("ERR_INSUFFICIENT_BALANCE: ", "") }, 400);
+    }
+    throw err;
+  }
 
   await recordFinAudit({
     organizationId: payload.organizationId,
