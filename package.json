@@ -1,6 +1,6 @@
 {
   "name": "sangsakala-api",
-  "version": "2.96.9",
+  "version": "2.96.10",
   "module": "index.ts",
   "type": "module",
   "private": true,
