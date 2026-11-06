@@ -157,5 +157,20 @@ describe('Scoring Engine - Multi-Target Face Support', () => {
       expect(res.winner).toBeNull();
       expect(res.needsShootoff).toBe(true);
     });
+    it('breaks ties for BANDULAN: Total -> 2 (Merah) -> 1 (Putih)', () => {
+      const a = { total: 10, jml2: 4, jml1: 2 };
+      const b = { total: 10, jml2: 3, jml1: 4 };
+      expect(compareTieBreaker(a, b, 'BANDULAN')).toBeLessThan(0); // A wins because more 2s
+
+      const res = compareAduanTieBreaker(a, b, 'BANDULAN');
+      expect(res.winner).toBe('A');
+      expect(res.needsShootoff).toBe(false);
+      expect(res.reason).toContain('Unggul Jumlah Panah 2');
+
+      const c = { total: 10, jml2: 4, jml1: 2 };
+      const resSame = compareAduanTieBreaker(a, c, 'BANDULAN');
+      expect(resSame.winner).toBeNull();
+      expect(resSame.needsShootoff).toBe(true);
+    });
   });
 });

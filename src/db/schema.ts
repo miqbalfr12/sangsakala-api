@@ -92,8 +92,8 @@ export const eventCategories = pgTable("event_categories", {
   aduanRoundsConfig: jsonb("aduan_rounds_config"),
   rambahanAduanConfig: jsonb("rambahan_aduan_config"),
 
-  // Konfigurasi Target Face (Ring 6 FESPATI, Ring 5 Tradisional, Mega Mendung 1..10, Ring Puta 1..2, Puta M/1)
-  targetFaceType: text("target_face_type").notNull().default("RING_6"), // "RING_6" | "RING_5" | "MEGA_MENDUNG" | "RING_PUTA" | "PUTA"
+  // Konfigurasi Target Face (Ring 6 FESPATI, Ring 5 Tradisional, Mega Mendung 1..10, Ring Puta 1..2, Puta M/1, Bandulan 0..2)
+  targetFaceType: text("target_face_type").notNull().default("RING_6"), // "RING_6" | "RING_5" | "MEGA_MENDUNG" | "RING_PUTA" | "PUTA" | "BANDULAN"
   innerBullseyeVal: integer("inner_bullseye_val").default(6), // 6 (+ Ring 6), 5 (+ Ring 5), null (Mega Mendung, Ring Puta, Puta)
   scoreRangeMin: integer("score_range_min").notNull().default(1),
   scoreRangeMax: integer("score_range_max").notNull().default(6),

@@ -51,6 +51,7 @@ publicEventsRouter.get("/", async (c) => {
           imageUrl: web.imageUrl || `/images/events/${e.slug}.png`,
           thbUrl: web.thbUrl || "",
           wagUrl: web.wagUrl || "",
+          externalRegistrationUrl: web.externalRegistrationUrl || "",
           scoreUrl: `https://${e.slug}.sangsakala.com`,
           registrationEndDate: web.registration?.endDate || "",
           registrationEndTime: web.registration?.endTime || "",
@@ -120,6 +121,7 @@ publicEventsRouter.get("/:slug", async (c) => {
       imageUrl: web.imageUrl || `/images/events/${event.slug}.png`,
       thbUrl: web.thbUrl || "",
       wagUrl: web.wagUrl || "",
+      externalRegistrationUrl: web.externalRegistrationUrl || "",
       scoreUrl: `https://${event.slug}.sangsakala.com`,
       apresiasiJuara: web.apresiasiJuara || "",
       skPemenangUrl: web.skPemenangUrl || "",
@@ -145,6 +147,8 @@ publicEventsRouter.get("/:slug", async (c) => {
           Number(c.arrowAduan) || 0,
         );
 
+        const isOfficial = Boolean(c.isOfficial) || c.slug === "official" || c.name.toLowerCase().includes("official");
+
         return {
           id: c.id,          // UUID DB SSOT
           slug: c.slug,      // slug ringkas (e.g. u9-pa)
@@ -152,12 +156,12 @@ publicEventsRouter.get("/:slug", async (c) => {
           price: c.price || 185000,
           gender: c.gender || "All",
           maxAge: c.maxAge || undefined,
-          targetFaceType: c.targetFaceType || "RING_6",
-          panahPerRambahan: maxArrow > 0 ? maxArrow : 6,
+          targetFaceType: isOfficial ? null : (c.targetFaceType || "RING_6"),
+          panahPerRambahan: isOfficial ? null : (maxArrow > 0 ? maxArrow : 6),
           arrowKualifikasi: c.arrowKualifikasi,
           arrowEliminasi: c.arrowEliminasi,
           arrowAduan: c.arrowAduan,
-          isOfficial: Boolean(c.isOfficial),
+          isOfficial,
           quotaKualifikasi: c.quotaKualifikasi,
           quotaEliminasi: c.quotaEliminasi,
           quotaAduan: c.quotaAduan,

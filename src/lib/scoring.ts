@@ -1,4 +1,4 @@
-export type TargetFaceType = 'RING_6' | 'RING_5' | 'MEGA_MENDUNG' | 'RING_PUTA' | 'PUTA';
+export type TargetFaceType = 'RING_6' | 'RING_5' | 'MEGA_MENDUNG' | 'RING_PUTA' | 'PUTA' | 'BANDULAN';
 
 export interface TargetProfile {
   targetFaceType: TargetFaceType;
@@ -115,6 +115,9 @@ export function parseArrow(
     if (targetFace === 'RING_PUTA') {
       return { ...emptyRes, val: 2, jml2: 1 };
     }
+    if (targetFace === 'BANDULAN') {
+      return { ...emptyRes, val: 2, jml2: 1 };
+    }
     if (targetFace === 'PUTA') {
       return { ...emptyRes, val: 1, jml1: 1 };
     }
@@ -137,6 +140,8 @@ export function parseArrow(
   } else if (targetFace === 'MEGA_MENDUNG') {
     if (val > 10) val = 10;
   } else if (targetFace === 'RING_PUTA') {
+    if (val > 2) val = 2;
+  } else if (targetFace === 'BANDULAN') {
     if (val > 2) val = 2;
   } else if (targetFace === 'PUTA') {
     if (val > 1) val = 1;
@@ -309,6 +314,19 @@ export function compareTieBreaker(
     return 0;
   }
 
+  if (targetFace === 'BANDULAN') {
+    // Hierarki BANDULAN (2 poin): Total -> Jml (2 / Merah) -> Jml (1 / Putih)
+    const j2A = getMetric(a, ['total2', 'jml2']);
+    const j2B = getMetric(b, ['total2', 'jml2']);
+    if (j2B !== j2A) return j2B - j2A;
+
+    const j1A = getMetric(a, ['total1', 'jml1']);
+    const j1B = getMetric(b, ['total1', 'jml1']);
+    if (j1B !== j1A) return j1B - j1A;
+
+    return 0;
+  }
+
   if (targetFace === 'PUTA') {
     // Hierarki: Total (Jml 1) -> Seri jika sama
     const j1A = getMetric(a, ['total1', 'jml1', 'totalSkor', 'total']);
@@ -355,7 +373,7 @@ function getWinningCriteriaDescription(
       const l = getMetric(loser, [`total${num}` as any, `jml${num}` as any]);
       if (w > l) return `Unggul Jumlah Panah ${num} (${w} vs ${l})`;
     }
-  } else if (targetFace === 'RING_PUTA') {
+  } else if (targetFace === 'RING_PUTA' || targetFace === 'BANDULAN') {
     const w2 = getMetric(winner, ['total2', 'jml2']);
     const l2 = getMetric(loser, ['total2', 'jml2']);
     if (w2 > l2) return `Unggul Jumlah Panah 2 (${w2} vs ${l2})`;
