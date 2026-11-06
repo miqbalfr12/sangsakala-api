@@ -50,7 +50,12 @@ async function main() {
         title: "FORMASPROV V JABAR 2026",
         subtitle: "INORGA FESPATI - FESTIVAL OLAHRAGA MASYARAKAT JAWA BARAT",
         logos: [
-          { url: "/images/events/formasprov-jabar-2026.jpeg", alt: "FORMASPROV Jabar 2026" },
+          {
+            url: "/images/events/formasprov-jabar-2026-dark.png",
+            lightUrl: "/images/events/formasprov-jabar-2026-light.png",
+            darkUrl: "/images/events/formasprov-jabar-2026-dark.png",
+            alt: "FORMASPROV V Jawa Barat 2026",
+          },
         ],
       },
     },
