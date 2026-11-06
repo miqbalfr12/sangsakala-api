@@ -62,6 +62,8 @@ publicEventsRouter.get("/", async (c) => {
           evaluationTagLabel: e.evaluationTagLabel || "",
           bankInfo: web.bankInfo || null,
           contacts: web.contacts || [],
+          viewerHeader: cfg.viewerHeader || null,
+          faviconUrl: cfg.viewerHeader?.logos?.[2]?.url || cfg.viewerHeader?.logos?.[1]?.url || cfg.viewerHeader?.logos?.[0]?.url || "/favicon.ico",
         };
       });
 
@@ -137,6 +139,8 @@ publicEventsRouter.get("/:slug", async (c) => {
       contacts: web.contacts || [],
       documentationPhotos: web.documentationPhotos || [],
       documentationDriveUrl: web.documentationDriveUrl || "",
+      viewerHeader: cfg.viewerHeader || null,
+      faviconUrl: cfg.viewerHeader?.logos?.[2]?.url || cfg.viewerHeader?.logos?.[1]?.url || cfg.viewerHeader?.logos?.[0]?.url || "/favicon.ico",
       categories: sortedCategories.map((c) => ({
         id: c.id,          // UUID DB SSOT
         slug: c.slug,      // slug ringkas (e.g. u9-pa)
