@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.96.4] - 2026-11-06
+### Changed
+- fix(events): remove BJB fallback, set IHC metadata and finished status in DB
+
 ## [2.96.3] - 2026-11-06
 ### Changed
 - feat(events): expose panahPerRambahan derived from max arrow across stages
