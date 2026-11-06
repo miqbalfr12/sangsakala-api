@@ -140,6 +140,11 @@ publicEventsRouter.get("/:slug", async (c) => {
       documentationDriveUrl: web.documentationDriveUrl || "",
       viewerHeader: cfg.viewerHeader || null,
       og: cfg.og || null,
+      lock: {
+        isLocked: event.status === "draft" || Boolean(cfg.lock?.isLocked),
+        message: cfg.lock?.message || (event.status === "draft" ? "Event ini masih dalam tahap persiapan (Draft) oleh panitia pelaksana." : ""),
+        bypassKey: cfg.lock?.bypassKey || (event.status === "draft" ? `${event.slug}-preview` : ""),
+      },
       faviconUrl: cfg.viewerHeader?.logos?.[2]?.url || cfg.viewerHeader?.logos?.[1]?.url || cfg.viewerHeader?.logos?.[0]?.url || "/favicon.ico",
       categories: sortedCategories.map((c) => {
         const maxArrow = Math.max(

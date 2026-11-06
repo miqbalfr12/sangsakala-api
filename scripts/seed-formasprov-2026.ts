@@ -13,12 +13,17 @@ async function main() {
     venue: "Softball Field Si Jalak Harupat, Kabupaten Bandung",
     dateStart: "2026-12-12",
     dateEnd: "2026-12-13",
-    status: "published",
+    status: "draft",
     ktaRequirement: "NOT_REQUIRED",
     paymentMethod: "MANUAL",
     description:
       "Festival Olahraga Masyarakat Provinsi (FORMASPROV) V Jawa Barat Tahun 2026 INORGA FESPATI. Kejuaraan panahan tradisional tingkat provinsi Jawa Barat yang mempertemukan pegiat horsebow dan jemparingan terbaik dari seluruh Pengcab Kota dan Kabupaten se-Jawa Barat.",
     config: {
+      lock: {
+        isLocked: true,
+        message: "Papan skor dan agenda kejuaraan FORMASPROV V Jawa Barat 2026 sedang dalam tahap persiapan teknis oleh panitia pelaksana. Akses publik akan segera dibuka.",
+        bypassKey: "formasprov2026-preview",
+      },
       web: {
         description:
           "Festival Olahraga Masyarakat Provinsi (FORMASPROV) V Jawa Barat Tahun 2026 INORGA FESPATI. Kejuaraan panahan tradisional tingkat provinsi Jawa Barat yang mempertemukan pegiat horsebow dan jemparingan terbaik dari seluruh Pengcab Kota dan Kabupaten se-Jawa Barat.",

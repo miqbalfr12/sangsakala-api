@@ -76,14 +76,35 @@ settingsRouter.patch("/events/:id", async (c) => {
   try {
     const id = c.req.param("id");
     const body = await c.req.json().catch(() => ({}));
-    const { ktaRequirement, paymentMethod, evaluationTagLabel } = body;
+    const { ktaRequirement, paymentMethod, evaluationTagLabel, status, lock } = body;
+
+    // Ambil event saat ini untuk merge config
+    const currentEvent = await db.query.events.findFirst({
+      where: eq(events.id, id),
+    });
+
+    if (!currentEvent) {
+      return c.json({ success: false, message: "Event tidak ditemukan" }, 404);
+    }
+
+    const currentConfig = (currentEvent.config as any) || {};
+    const updatedConfig = { ...currentConfig };
+
+    if (lock !== undefined) {
+      updatedConfig.lock = {
+        ...(currentConfig.lock || {}),
+        ...lock,
+      };
+    }
 
     const [updated] = await db
       .update(events)
       .set({
+        status: status !== undefined ? status : undefined,
         ktaRequirement: ktaRequirement !== undefined ? ktaRequirement : undefined,
         paymentMethod: paymentMethod !== undefined ? paymentMethod : undefined,
         evaluationTagLabel: evaluationTagLabel !== undefined ? evaluationTagLabel : undefined,
+        config: updatedConfig,
       })
       .where(eq(events.id, id))
       .returning();
@@ -96,9 +117,11 @@ settingsRouter.patch("/events/:id", async (c) => {
         eventId: id,
         eventName: updated?.name,
         changes: {
+          status,
           ktaRequirement,
           paymentMethod,
           evaluationTagLabel,
+          lock,
         },
       },
     }).catch(() => {});
