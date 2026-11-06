@@ -35,6 +35,7 @@ import {
   normalizeCategorySlug,
   getActiveEvent,
   getActiveEventSlug,
+  triggerWebRevalidation,
 } from "./_helpers";
 import { appSettings } from "../../db/schema";
 
@@ -665,13 +666,7 @@ settingsRouter.patch("/events/:id/web-config", async (c) => {
     await db.update(events).set(updateData).where(eq(events.id, event.id));
 
     // Trigger on-demand revalidation ke sangsakala-web via loopback
-    try {
-      const internalUrl = process.env.WEB_REVALIDATE_URL || "http://localhost:3003/api/revalidate";
-      const secret = process.env.REVALIDATION_SECRET || "sangsakala-revalidate-secret-2026";
-      await fetch(`${internalUrl}?secret=${encodeURIComponent(secret)}&tag=events`, {
-        method: "POST",
-      }).catch(() => {});
-    } catch (e) {}
+    await triggerWebRevalidation("events");
 
     await db.insert(activityLogs).values({
       action: "update_event_web_config",
@@ -692,4 +687,57 @@ settingsRouter.patch("/events/:id/web-config", async (c) => {
     return c.json({ success: false, message: error.message }, 500);
   }
 });
+
+// ==========================================
+// 11. POST /admin/events-upload
+// Upload Poster Image (JPG, PNG, WEBP) atau Dokumen THB (PDF)
+// ==========================================
+settingsRouter.post("/events-upload", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const { fileBase64, fileName, type } = body;
+
+    if (!fileBase64 || !fileName) {
+      return c.json({ success: false, message: "Berkas fileBase64 dan fileName wajib disertakan" }, 400);
+    }
+
+    const isPdf = type === "pdf" || fileName.toLowerCase().endsWith(".pdf");
+    const targetFolder = isPdf ? "documents" : "posters";
+    const mimeType = isPdf ? "application/pdf" : "image/jpeg";
+
+    const cleanName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const saved = await saveBase64File(targetFolder, cleanName, fileBase64, mimeType);
+
+    return c.json({
+      success: true,
+      message: `Berkas ${cleanName} berhasil diunggah!`,
+      url: saved.relativeUrl,
+      size: saved.size,
+    });
+  } catch (error: any) {
+    console.error("❌ [Upload Event File Error]:", error);
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// ==========================================
+// 12. POST /admin/revalidate-web
+// On-Demand Revalidation Manual dari Admin UI
+// ==========================================
+settingsRouter.post("/revalidate-web", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const tag = body?.tag || "events";
+
+    await triggerWebRevalidation(tag);
+
+    return c.json({
+      success: true,
+      message: `Pembaruan cache website untuk tag '${tag}' berhasil dipicu! Data landing page & event di sangsakala.com langsung tersinkronkan.`,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
 

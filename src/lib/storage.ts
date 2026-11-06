@@ -36,7 +36,7 @@ function validateAndDetermineExtension(buffer: Buffer | Uint8Array, mimeType: st
 }
 
 export async function saveBase64File(
-  folder: "scorecards" | "bukti" | "absen" | "certificates" | "nobg" | "official",
+  folder: "scorecards" | "bukti" | "absen" | "certificates" | "nobg" | "official" | "documents" | "posters",
   fileName: string,
   base64Data: string,
   mimeType: string = "image/jpeg"

@@ -34,6 +34,7 @@ import {
   parseDateToISO,
   normalizeCategorySlug,
   EVENT_SLUG,
+  triggerWebRevalidation,
 } from "./_helpers";
 
 export const gbtKualifikasiRouter = new Hono();
@@ -695,6 +696,8 @@ gbtKualifikasiRouter.patch("/categories/:id/settings", async (c) => {
     // Invalidate API cache & beritahu socket server
     notifyViewerRealtime(updated.slug);
     notifySocketLiveScore(updated.slug);
+    // Trigger loopback revalidation ke sangsakala-web agar perubahan format/target face langsung tampil
+    triggerWebRevalidation("events");
 
     return c.json({
       success: true,

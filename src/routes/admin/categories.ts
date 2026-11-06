@@ -2,23 +2,13 @@ import { Hono } from "hono";
 import { db } from "../../db";
 import { eventCategories, participantCategories, events, activityLogs } from "../../db/schema";
 import { eq, and, sql, or } from "drizzle-orm";
-import { getActiveEvent } from "./_helpers";
+import { getActiveEvent, triggerWebRevalidation } from "./_helpers";
 import { sortCategoriesCanonical } from "../../lib/categoryOrder";
 
 export const adminCategoriesRouter = new Hono();
 
-// Helper untuk memicu revalidasi Next.js cache web (Internal Loopback localhost:3003)
-async function triggerWebRevalidation(tag = "events") {
-  try {
-    const internalUrl = process.env.WEB_REVALIDATE_URL || "http://localhost:3003/api/revalidate";
-    const secret = process.env.REVALIDATION_SECRET || "sangsakala-revalidate-secret-2026";
-    await fetch(`${internalUrl}?secret=${encodeURIComponent(secret)}&tag=${encodeURIComponent(tag)}`, {
-      method: "POST",
-    }).catch(() => {});
-  } catch (e) {
-    // Silent fail on background revalidation
-  }
-}
+// Categories Router untuk event aktif
+
 
 // 1. GET /admin/categories - Daftar seluruh kategori pada event aktif
 adminCategoriesRouter.get("/", async (c) => {

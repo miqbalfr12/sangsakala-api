@@ -231,3 +231,25 @@ export function normalizeCategorySlug(rawKat: string): string {
   if (k.includes("official")) return "official";
   return k;
 }
+
+/**
+ * Pemicu on-demand revalidasi Next.js cache web (sangsakala-web)
+ * Menyerukan POST ke /api/revalidate dengan Bearer secret
+ */
+export async function triggerWebRevalidation(tag = "events") {
+  try {
+    const internalUrl = process.env.WEB_REVALIDATE_URL || "http://localhost:3003/api/revalidate";
+    const secret = process.env.REVALIDATION_SECRET || "sangsakala_revalidate_secret_2026";
+    await fetch(internalUrl, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${secret}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ tag }),
+    }).catch(() => {});
+  } catch (e) {
+    // Silent fail on background revalidation
+  }
+}
+
