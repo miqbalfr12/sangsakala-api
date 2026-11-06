@@ -8,10 +8,11 @@ export const publicEventsRouter = new Hono();
 
 // Helper Smart Status Mapping
 function determineEventStatus(e: any): "upcoming" | "ongoing" | "completed" {
-  if (e.status === "finished") return "completed";
+  if (e.status === "finished" || e.status === "completed") return "completed";
   
   const today = new Date().toISOString().split("T")[0];
-  const start = e.dateStart ? String(e.dateStart).split("T")[0] : null;
+  const web = (e.config as any)?.web || {};
+  const start = e.dateStart ? String(e.dateStart).split("T")[0] : (web.date ? String(web.date).split("T")[0] : null);
   const end = e.dateEnd ? String(e.dateEnd).split("T")[0] : start;
 
   if (start && today < start) return "upcoming";
@@ -39,15 +40,15 @@ publicEventsRouter.get("/", async (c) => {
           id: e.id,
           title: e.name,
           slug: e.slug,
-          date: e.dateStart || "",
-          dateStart: e.dateStart || "",
-          dateEnd: e.dateEnd || "",
-          location: e.venue || "",
-          venue: e.venue || "",
+          date: e.dateStart || web.date || "",
+          dateStart: e.dateStart || web.date || "",
+          dateEnd: e.dateEnd || web.date || "",
+          location: e.venue || web.location || "",
+          venue: e.venue || web.location || "",
           description: e.description || web.description || "",
           status: calculatedStatus,
           dbStatus: e.status,
-          imageUrl: web.imageUrl || `/events/${e.slug}.png`,
+          imageUrl: web.imageUrl || `/images/events/${e.slug}.png`,
           thbUrl: web.thbUrl || "",
           wagUrl: web.wagUrl || "",
           scoreUrl: `https://${e.slug}.sangsakala.com`,
@@ -108,15 +109,15 @@ publicEventsRouter.get("/:slug", async (c) => {
       title: event.name,
       name: event.name,
       slug: event.slug,
-      date: event.dateStart || "",
-      dateStart: event.dateStart || "",
-      dateEnd: event.dateEnd || "",
-      location: event.venue || "",
-      venue: event.venue || "",
+      date: event.dateStart || web.date || "",
+      dateStart: event.dateStart || web.date || "",
+      dateEnd: event.dateEnd || web.date || "",
+      location: event.venue || web.location || "",
+      venue: event.venue || web.location || "",
       description: event.description || web.description || "",
       status: calculatedStatus,
       dbStatus: event.status,
-      imageUrl: web.imageUrl || `/events/${event.slug}.png`,
+      imageUrl: web.imageUrl || `/images/events/${event.slug}.png`,
       thbUrl: web.thbUrl || "",
       wagUrl: web.wagUrl || "",
       scoreUrl: `https://${event.slug}.sangsakala.com`,
@@ -131,11 +132,7 @@ publicEventsRouter.get("/:slug", async (c) => {
       registrationEndTime: web.registration?.endTime || "",
       isRegistrationLocked: Boolean(web.registration?.isLocked),
       registrationLockMessage: web.registration?.lockMessage || "",
-      bankInfo: web.bankInfo || {
-        bank: "BJB (Bank Jabar Banten)",
-        accountName: "FESPATI GARUT",
-        accountNumber: "0134567890100",
-      },
+      bankInfo: web.bankInfo || null,
       contacts: web.contacts || [],
       documentationPhotos: web.documentationPhotos || [],
       documentationDriveUrl: web.documentationDriveUrl || "",
