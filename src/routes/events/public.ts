@@ -141,19 +141,31 @@ publicEventsRouter.get("/:slug", async (c) => {
       documentationDriveUrl: web.documentationDriveUrl || "",
       viewerHeader: cfg.viewerHeader || null,
       faviconUrl: cfg.viewerHeader?.logos?.[2]?.url || cfg.viewerHeader?.logos?.[1]?.url || cfg.viewerHeader?.logos?.[0]?.url || "/favicon.ico",
-      categories: sortedCategories.map((c) => ({
-        id: c.id,          // UUID DB SSOT
-        slug: c.slug,      // slug ringkas (e.g. u9-pa)
-        name: c.name,
-        price: c.price || 185000,
-        gender: c.gender || "All",
-        maxAge: c.maxAge || undefined,
-        targetFaceType: c.targetFaceType || "RING_6",
-        isOfficial: Boolean(c.isOfficial),
-        quotaKualifikasi: c.quotaKualifikasi,
-        quotaEliminasi: c.quotaEliminasi,
-        quotaAduan: c.quotaAduan,
-      })),
+      categories: sortedCategories.map((c) => {
+        const maxArrow = Math.max(
+          Number(c.arrowKualifikasi) || 0,
+          Number(c.arrowEliminasi) || 0,
+          Number(c.arrowAduan) || 0,
+        );
+
+        return {
+          id: c.id,          // UUID DB SSOT
+          slug: c.slug,      // slug ringkas (e.g. u9-pa)
+          name: c.name,
+          price: c.price || 185000,
+          gender: c.gender || "All",
+          maxAge: c.maxAge || undefined,
+          targetFaceType: c.targetFaceType || "RING_6",
+          panahPerRambahan: maxArrow > 0 ? maxArrow : 6,
+          arrowKualifikasi: c.arrowKualifikasi,
+          arrowEliminasi: c.arrowEliminasi,
+          arrowAduan: c.arrowAduan,
+          isOfficial: Boolean(c.isOfficial),
+          quotaKualifikasi: c.quotaKualifikasi,
+          quotaEliminasi: c.quotaEliminasi,
+          quotaAduan: c.quotaAduan,
+        };
+      }),
     };
 
     return c.json({
