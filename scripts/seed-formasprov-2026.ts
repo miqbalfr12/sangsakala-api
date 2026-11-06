@@ -199,6 +199,7 @@ async function main() {
       price: 75000,
       gender: "All",
       maxAge: null,
+      isOfficial: true,
     },
   ];
 
