@@ -139,6 +139,7 @@ publicEventsRouter.get("/:slug", async (c) => {
       documentationPhotos: web.documentationPhotos || [],
       documentationDriveUrl: web.documentationDriveUrl || "",
       viewerHeader: cfg.viewerHeader || null,
+      og: cfg.og || null,
       faviconUrl: cfg.viewerHeader?.logos?.[2]?.url || cfg.viewerHeader?.logos?.[1]?.url || cfg.viewerHeader?.logos?.[0]?.url || "/favicon.ico",
       categories: sortedCategories.map((c) => {
         const maxArrow = Math.max(

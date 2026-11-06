@@ -58,6 +58,13 @@ async function main() {
           },
         ],
       },
+      og: {
+        badgeName: "FORMASPROV V JAWA BARAT 2026",
+        location: "LOC // SI_JALAK_HARUPAT_KAB_BANDUNG",
+        accentColor: "#00A651",
+        glowColor: "rgba(0, 166, 81, 0.22)",
+        logoUrl: "/images/events/formasprov-jabar-2026-dark.png",
+      },
     },
   };
 
