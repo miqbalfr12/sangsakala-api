@@ -101,6 +101,10 @@ export const eventCategories = pgTable("event_categories", {
   // Harga Kategori (Default 185.000, Official 65.000, Demo 10.000)
   price: integer("price").notNull().default(185000),
 
+  // Validasi Gender & Batasan Usia Atlet (Task Dynamic Multi-Event Web)
+  gender: text("gender").notNull().default("All"), // "L" | "P" | "All"
+  maxAge: integer("max_age"), // Maksimal usia saat turnamen (9, 12, 15, 18, null jika bebas)
+
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

@@ -1,0 +1,162 @@
+import { Hono } from "hono";
+import { db } from "../../db";
+import { events, eventCategories } from "../../db/schema";
+import { eq, desc, asc } from "drizzle-orm";
+import { sortCategoriesCanonical } from "../../lib/categoryOrder";
+
+export const publicEventsRouter = new Hono();
+
+// Helper Smart Status Mapping
+function determineEventStatus(e: any): "upcoming" | "ongoing" | "completed" {
+  if (e.status === "finished") return "completed";
+  
+  const today = new Date().toISOString().split("T")[0];
+  const start = e.dateStart ? String(e.dateStart).split("T")[0] : null;
+  const end = e.dateEnd ? String(e.dateEnd).split("T")[0] : start;
+
+  if (start && today < start) return "upcoming";
+  if (start && end && today >= start && today <= end) return "ongoing";
+  if (end && today > end) return "completed";
+
+  return "upcoming";
+}
+
+// 1. GET /events/public - Mengembalikan daftar seluruh event publik
+publicEventsRouter.get("/", async (c) => {
+  try {
+    const allEvents = await db.query.events.findMany({
+      orderBy: [desc(events.dateStart)],
+    });
+
+    const publicList = allEvents
+      .filter((e) => e.status !== "draft" && e.status !== "archived")
+      .map((e) => {
+        const cfg = (e.config as any) || {};
+        const web = cfg.web || {};
+        const calculatedStatus = determineEventStatus(e);
+
+        return {
+          id: e.id,
+          title: e.name,
+          slug: e.slug,
+          date: e.dateStart || "",
+          dateStart: e.dateStart || "",
+          dateEnd: e.dateEnd || "",
+          location: e.venue || "",
+          venue: e.venue || "",
+          description: e.description || web.description || "",
+          status: calculatedStatus,
+          dbStatus: e.status,
+          imageUrl: web.imageUrl || `/events/${e.slug}.png`,
+          thbUrl: web.thbUrl || "",
+          wagUrl: web.wagUrl || "",
+          scoreUrl: `https://${e.slug}.sangsakala.com`,
+          registrationEndDate: web.registration?.endDate || "",
+          registrationEndTime: web.registration?.endTime || "",
+          isRegistrationLocked: Boolean(web.registration?.isLocked),
+          registrationLockMessage: web.registration?.lockMessage || "",
+          allowMultipleCategories: Boolean(web.allowMultipleCategories),
+          requireKta: e.ktaRequirement === "REQUIRED" || e.ktaRequirement === "HYBRID",
+          ktaRequirement: e.ktaRequirement || "NOT_REQUIRED",
+          paymentMethod: e.paymentMethod || "MANUAL",
+          evaluationTagLabel: e.evaluationTagLabel || "",
+          bankInfo: web.bankInfo || null,
+          contacts: web.contacts || [],
+        };
+      });
+
+    return c.json({
+      success: true,
+      events: publicList,
+      total: publicList.length,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
+// 2. GET /events/public/:slug - Mengembalikan detail 1 event + kategori bertanding
+publicEventsRouter.get("/:slug", async (c) => {
+  try {
+    const slugOrId = c.req.param("slug");
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
+
+    const event = await db.query.events.findFirst({
+      where: isUuid ? eq(events.id, slugOrId) : eq(events.slug, slugOrId),
+    });
+
+    if (!event) {
+      return c.json({ success: false, message: `Event '${slugOrId}' tidak ditemukan` }, 404);
+    }
+
+    const cfg = (event.config as any) || {};
+    const web = cfg.web || {};
+    const calculatedStatus = determineEventStatus(event);
+
+    // Ambil seluruh kategori bertanding dari tabel event_categories
+    const categoriesDb = await db.query.eventCategories.findMany({
+      where: eq(eventCategories.eventId, event.id),
+      orderBy: [asc(eventCategories.name)],
+    });
+
+    const sortedCategories = sortCategoriesCanonical(categoriesDb);
+
+    const eventData = {
+      id: event.id,
+      title: event.name,
+      name: event.name,
+      slug: event.slug,
+      date: event.dateStart || "",
+      dateStart: event.dateStart || "",
+      dateEnd: event.dateEnd || "",
+      location: event.venue || "",
+      venue: event.venue || "",
+      description: event.description || web.description || "",
+      status: calculatedStatus,
+      dbStatus: event.status,
+      imageUrl: web.imageUrl || `/events/${event.slug}.png`,
+      thbUrl: web.thbUrl || "",
+      wagUrl: web.wagUrl || "",
+      scoreUrl: `https://${event.slug}.sangsakala.com`,
+      apresiasiJuara: web.apresiasiJuara || "",
+      skPemenangUrl: web.skPemenangUrl || "",
+      allowMultipleCategories: Boolean(web.allowMultipleCategories),
+      requireKta: event.ktaRequirement === "REQUIRED" || event.ktaRequirement === "HYBRID",
+      ktaRequirement: event.ktaRequirement || "NOT_REQUIRED",
+      paymentMethod: event.paymentMethod || "MANUAL",
+      evaluationTagLabel: event.evaluationTagLabel || "",
+      registrationEndDate: web.registration?.endDate || "",
+      registrationEndTime: web.registration?.endTime || "",
+      isRegistrationLocked: Boolean(web.registration?.isLocked),
+      registrationLockMessage: web.registration?.lockMessage || "",
+      bankInfo: web.bankInfo || {
+        bank: "BJB (Bank Jabar Banten)",
+        accountName: "FESPATI GARUT",
+        accountNumber: "0134567890100",
+      },
+      contacts: web.contacts || [],
+      documentationPhotos: web.documentationPhotos || [],
+      documentationDriveUrl: web.documentationDriveUrl || "",
+      categories: sortedCategories.map((c) => ({
+        id: c.id,          // UUID DB SSOT
+        slug: c.slug,      // slug ringkas (e.g. u9-pa)
+        name: c.name,
+        price: c.price || 185000,
+        gender: c.gender || "All",
+        maxAge: c.maxAge || undefined,
+        targetFaceType: c.targetFaceType || "RING_6",
+        isOfficial: Boolean(c.isOfficial),
+        quotaKualifikasi: c.quotaKualifikasi,
+        quotaEliminasi: c.quotaEliminasi,
+        quotaAduan: c.quotaAduan,
+      })),
+    };
+
+    return c.json({
+      success: true,
+      event: eventData,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});

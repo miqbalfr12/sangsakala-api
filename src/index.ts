@@ -51,6 +51,8 @@ for (const envKey of requiredEnvVars) {
         is_active BOOLEAN NOT NULL DEFAULT true
       );
 
+      ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT 'All';
+      ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS max_age INTEGER;
       ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS target_face_type TEXT NOT NULL DEFAULT 'RING_6';
       ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS inner_bullseye_val INTEGER DEFAULT 6;
       ALTER TABLE event_categories ADD COLUMN IF NOT EXISTS score_range_min INTEGER NOT NULL DEFAULT 1;
@@ -295,6 +297,8 @@ import { scoresRouter } from "./routes/scores";
 import { paymentsRouter } from "./routes/payments";
 import { absenRouter } from "./routes/absen";
 import { adminRouter } from "./routes/admin";
+import { publicEventsRouter } from "./routes/events/public";
+import { adminCategoriesRouter } from "./routes/admin/categories";
 import { removebgRouter } from "./routes/admin/removebg";
 import { registerRouter } from "./routes/register";
 import { ktaRouter } from "./routes/kta";
@@ -523,7 +527,9 @@ app.route("/scores", scoresRouter);
 app.route("/payments", paymentsRouter);
 app.route("/absen", absenRouter);
 app.route("/admin/removebg", removebgRouter);
+app.route("/admin/categories", adminCategoriesRouter);
 app.route("/admin", adminRouter);
+app.route("/events/public", publicEventsRouter);
 app.route("/register", registerRouter);
 app.route("/kta", ktaRouter);
 app.route("/api/finance", financeRouter);

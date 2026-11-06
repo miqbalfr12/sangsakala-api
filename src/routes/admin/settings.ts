@@ -629,3 +629,67 @@ settingsRouter.post("/viewer-upload", async (c) => {
   }
 });
 
+// ==========================================
+// 10. PATCH /admin/events/:id/web-config
+// ==========================================
+settingsRouter.patch("/events/:id/web-config", async (c) => {
+  try {
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const { description, web } = body;
+
+    const event = await db.query.events.findFirst({
+      where: or(eq(events.id, id), eq(events.slug, id)),
+    });
+
+    if (!event) {
+      return c.json({ success: false, message: "Event tidak ditemukan" }, 404);
+    }
+
+    const currentConfig = (event.config as any) || {};
+    const updatedWeb = {
+      ...(currentConfig.web || {}),
+      ...(web || {}),
+    };
+
+    const newConfig = {
+      ...currentConfig,
+      web: updatedWeb,
+    };
+
+    const updateData: any = { config: newConfig };
+    if (description !== undefined) {
+      updateData.description = description;
+    }
+
+    await db.update(events).set(updateData).where(eq(events.id, event.id));
+
+    // Trigger on-demand revalidation ke sangsakala-web via loopback
+    try {
+      const internalUrl = process.env.WEB_REVALIDATE_URL || "http://localhost:3003/api/revalidate";
+      const secret = process.env.REVALIDATION_SECRET || "sangsakala-revalidate-secret-2026";
+      await fetch(`${internalUrl}?secret=${encodeURIComponent(secret)}&tag=events`, {
+        method: "POST",
+      }).catch(() => {});
+    } catch (e) {}
+
+    await db.insert(activityLogs).values({
+      action: "update_event_web_config",
+      userName: "Admin",
+      detail: {
+        eventId: event.id,
+        eventName: event.name,
+        web: updatedWeb,
+      },
+    }).catch(() => {});
+
+    return c.json({
+      success: true,
+      message: "Konfigurasi publikasi website event berhasil disimpan!",
+      config: newConfig,
+    });
+  } catch (error: any) {
+    return c.json({ success: false, message: error.message }, 500);
+  }
+});
+
