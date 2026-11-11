@@ -157,6 +157,16 @@ describe('Scoring Engine - Multi-Target Face Support', () => {
       expect(res.winner).toBeNull();
       expect(res.needsShootoff).toBe(true);
     });
+
+    it('handles ZHAMBY binary hit/miss scoring and shootoff', () => {
+      const a = { total: 4, jml1: 4 };
+      const b = { total: 3, jml1: 3 };
+      expect(compareTieBreaker(a, b, 'ZHAMBY')).toBeLessThan(0);
+
+      const res = compareAduanTieBreaker(a, b, 'ZHAMBY');
+      expect(res.winner).toBe('A');
+      expect(res.needsShootoff).toBe(false);
+    });
     it('breaks ties for BANDULAN: Total -> 2 (Merah) -> 1 (Putih)', () => {
       const a = { total: 10, jml2: 4, jml1: 2 };
       const b = { total: 10, jml2: 3, jml1: 4 };

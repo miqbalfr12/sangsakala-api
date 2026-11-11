@@ -1,4 +1,4 @@
-export type TargetFaceType = 'RING_6' | 'RING_5' | 'MEGA_MENDUNG' | 'RING_PUTA' | 'PUTA' | 'BANDULAN';
+export type TargetFaceType = 'RING_6' | 'RING_5' | 'MEGA_MENDUNG' | 'RING_PUTA' | 'PUTA' | 'BANDULAN' | 'ZHAMBY';
 
 export interface TargetProfile {
   targetFaceType: TargetFaceType;
@@ -118,7 +118,7 @@ export function parseArrow(
     if (targetFace === 'BANDULAN') {
       return { ...emptyRes, val: 2, jml2: 1 };
     }
-    if (targetFace === 'PUTA') {
+    if (targetFace === 'PUTA' || targetFace === 'ZHAMBY') {
       return { ...emptyRes, val: 1, jml1: 1 };
     }
     // Default FESPATI Standard RING_6: Inner Ten bernilai 6 poin
@@ -143,7 +143,7 @@ export function parseArrow(
     if (val > 2) val = 2;
   } else if (targetFace === 'BANDULAN') {
     if (val > 2) val = 2;
-  } else if (targetFace === 'PUTA') {
+  } else if (targetFace === 'PUTA' || targetFace === 'ZHAMBY') {
     if (val > 1) val = 1;
   }
 
@@ -327,7 +327,7 @@ export function compareTieBreaker(
     return 0;
   }
 
-  if (targetFace === 'PUTA') {
+  if (targetFace === 'PUTA' || targetFace === 'ZHAMBY') {
     // Hierarki: Total (Jml 1) -> Seri jika sama
     const j1A = getMetric(a, ['total1', 'jml1', 'totalSkor', 'total']);
     const j1B = getMetric(b, ['total1', 'jml1', 'totalSkor', 'total']);
