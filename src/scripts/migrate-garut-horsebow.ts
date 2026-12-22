@@ -12,7 +12,12 @@ import { eq, and } from "drizzle-orm";
 import { calculateRambahanScores } from "../lib/scoring";
 import { updateCategoryRankings } from "../routes/scores/input";
 
-const API_KEY = process.env.GOOGLE_API_KEY || "AIzaSyD_6RMqb_sEMLc8aX7dSg3XXY1mz6s3wpU";
+const API_KEY = process.env.GOOGLE_API_KEY;
+if (!API_KEY) {
+  throw new Error(
+    "Missing GOOGLE_API_KEY environment variable. Set it before running migrate-garut-horsebow.ts."
+    );
+}  
 
 const KUMPULAN_SHEET = [
   { slug: "dewasa-putra", name: "Dewasa Putra", id: "1Fatvwj9KKj9BlX5Lw1t1G9bhpk1HG1mDnhF99CnrzmM" },
